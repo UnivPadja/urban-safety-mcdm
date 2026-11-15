@@ -70,7 +70,7 @@ export async function loginWithCredentials(
     const mockToken = `mock-jwt-token-custom-${Date.now()}`;
     const mockUser = {
       id: 99,
-      username: cleanId.includes("@") ? cleanId.split("@")[0] : cleanId,
+    username: cleanId.includes("@") ? cleanId.split("@")[0] : cleanId,
       email: cleanId.includes("@") ? cleanId : `${cleanId}@instansi.go.id`,
       full_name: cleanId.includes("@") ? cleanId.split("@")[0] : cleanId,
       role: "PENILAI" as UserRole,

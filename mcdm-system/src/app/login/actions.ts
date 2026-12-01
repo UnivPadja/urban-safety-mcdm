@@ -21,6 +21,13 @@ export async function loginWithCredentials(
   password: string
 ): Promise<LoginResult> {
   const cleanId = identifier.trim().toLowerCase();
+  if (!cleanId || !password) {
+    return {
+      success: false,
+      message: "Email/username dan kata sandi wajib diisi.",
+    };
+  }
+
   const matchedSeeder = SEEDER_ACCOUNTS.find(
     (acc) =>
       acc.username.toLowerCase() === cleanId ||
@@ -47,6 +54,27 @@ export async function loginWithCredentials(
     if (res.ok) {
       const data: TokenResponse = await res.json();
       await saveSession(data.access_token, data.user);
+      return { success: true };
+    }
+
+    const errData = await res.json().catch(() => null);
+    return {
+      success: false,
+      message: errData?.detail || "Email/username atau kata sandi salah.",
+    };
+  } catch {
+    if (matchedSeeder && matchedSeeder.password === password) {
+      const mockToken = `mock-jwt-token-${matchedSeeder.username}-${Date.now()}`;
+      const mockUser = {
+        id: matchedSeeder.username === "admin" ? 1 : matchedSeeder.username === "operator" ? 2 : matchedSeeder.username === "penilai" ? 3 : 4,
+        username: matchedSeeder.username,
+        email: matchedSeeder.email,
+        full_name: matchedSeeder.full_name,
+        role: matchedSeeder.role,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      };
+      await saveSession(mockToken, mockUser);
       return { success: true };
     }
   } catch {}

@@ -1,4 +1,5 @@
 import { SegmentItem } from "../components/PriorityMap";
+import { UserRole } from "./auth";
 
 export const BACKEND_API_URL =
   process.env.NEXT_PUBLIC_BACKEND_API_URL || "http://localhost:8000/api/v1";
@@ -387,7 +388,7 @@ export async function updateSegment(
 }
 
 // -------------------------------------------------------------
-// 2. PENDATAAN & CSV IMPORT
+// 2. PENDATAAN OBSERVASI LAPANGAN
 // -------------------------------------------------------------
 export interface ObservationFormRequest {
   segment_id?: number | null;
@@ -404,60 +405,6 @@ export interface ObservationFormResponse {
   warnings?: string[];
 }
 
-export interface CSVValidationIssue {
-  code: string;
-  severity: "WARNING" | "ERROR";
-  message: string;
-}
-
-export interface CSVValidatedRow {
-  row_number: number;
-  segment_code: string;
-  total_lights: number | null;
-  broken_lights: number | null;
-  dawn_crime_count: number | null;
-  boarding_house_count: number | null;
-  inspection_date: string | null;
-  status: "VALID" | "WARNING" | "ERROR";
-  issues?: CSVValidationIssue[];
-  messages?: string[];
-}
-
-export interface CSVUploadPreviewResponse {
-  batch_id: string;
-  filename: string;
-  status: "PENDING_CONFIRMATION" | "CONFIRMED" | "CANCELLED";
-  total_rows: number;
-  valid_rows: number;
-  warning_rows: number;
-  error_rows: number;
-  rows: CSVValidatedRow[];
-  created_at: string;
-}
-
-export interface CSVRowCorrection {
-  row_number: number;
-  segment_code: string;
-  total_lights: number;
-  broken_lights: number;
-  dawn_crime_count?: number | null;
-  boarding_house_count: number;
-  inspection_date: string;
-}
-
-export interface CSVConfirmRequest {
-  include_warnings?: boolean;
-  corrections?: CSVRowCorrection[];
-}
-
-export interface CSVConfirmResponse {
-  batch_id: string;
-  status: "PENDING_CONFIRMATION" | "CONFIRMED" | "CANCELLED";
-  committed_count: number;
-  skipped_error_count: number;
-  committed_segment_codes: string[];
-}
-
 export async function submitObservationForm(
   payload: ObservationFormRequest
 ): Promise<ObservationFormResponse> {
@@ -469,43 +416,6 @@ export async function submitObservationForm(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || "Gagal menyimpan formulir observasi.");
-  }
-  return await res.json();
-}
-
-export async function uploadCSVObservation(
-  file: File
-): Promise<CSVUploadPreviewResponse> {
-  const formData = new FormData();
-  formData.append("file", file);
-
-  const res = await fetch(`${BACKEND_API_URL}/observations/upload-csv`, {
-    method: "POST",
-    headers: getAuthHeaders(),
-    body: formData,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Gagal mengunggah berkas CSV.");
-  }
-  return await res.json();
-}
-
-export async function confirmCSVBatch(
-  batchId: string,
-  payload: CSVConfirmRequest = { include_warnings: true }
-): Promise<CSVConfirmResponse> {
-  const res = await fetch(
-    `${BACKEND_API_URL}/observations/batches/${batchId}/confirm`,
-    {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(payload),
-    }
-  );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Gagal mengonfirmasi batch CSV.");
   }
   return await res.json();
 }
@@ -777,20 +687,141 @@ export async function getTOPSISCycleDetail(
 }
 
 // -------------------------------------------------------------
+// Priority Map Layer & Segments Data
+// -------------------------------------------------------------
+export interface MapSummaryMetrics {
+  total_segments: number;
+  total_broken_lights: number;
+  eligible_count: number;
+  ineligible_count: number;
+  capacity_quota: number | null;
+}
+
+export interface PriorityMapLayerResponse {
+  type: string;
+  cycle_id: number | null;
+  cycle_name: string | null;
+  summary: MapSummaryMetrics;
+  features: Array<{
+    type: string;
+    geometry: {
+      type: string;
+      coordinates: [number, number][];
+    };
+    properties: {
+      segment_id: number;
+      segment_code: string;
+      name: string;
+      corridor: CorridorType;
+      rank: number | null;
+      preference_score: number | null;
+      priority_category: "Tinggi" | "Sedang" | "Rendah" | "Perlu validasi";
+      total_lights: number | null;
+      broken_lights: number | null;
+      dawn_crime_count: number | null;
+      boarding_house_count: number | null;
+      inspection_date: string | null;
+      is_eligible: boolean;
+      ineligible_reason: string | null;
+      is_tie_broken: boolean;
+    };
+  }>;
+}
+
+export async function fetchPriorityMapLayer(params?: {
+  cycleId?: number;
+  corridor?: string;
+}): Promise<PriorityMapLayerResponse | null> {
+  try {
+    const url = new URL(`${BACKEND_API_URL}/map/priority-layer`);
+    if (params?.cycleId) {
+      url.searchParams.append("cycle_id", String(params.cycleId));
+    }
+    if (params?.corridor && params.corridor !== "Semua koridor") {
+      url.searchParams.append("corridor", params.corridor);
+    }
+
+    const res = await fetch(url.toString(), {
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    });
+
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch {}
+  return null;
+}
+
+// -------------------------------------------------------------
 // Compatibility Wrapper for PriorityMap & Main Page
 // -------------------------------------------------------------
 export async function getSegmentsData(
   corridor?: string,
   fallbackData: SegmentItem[] = []
-): Promise<SegmentItem[]> {
+): Promise<{ segments: SegmentItem[]; summary?: MapSummaryMetrics; cycleName?: string | null }> {
   try {
+    // 1. Coba ambil dari /map/priority-layer terlebih dahulu
+    const mapLayer = await fetchPriorityMapLayer({ corridor });
+    if (mapLayer && mapLayer.features && mapLayer.features.length > 0) {
+      const segments: SegmentItem[] = mapLayer.features.map((feat) => {
+        const props = feat.properties;
+        // GeoJSON standard: [lon, lat] -> Leaflet standard: [lat, lon]
+        const rawCoords = feat.geometry?.coordinates || [];
+        const latLngCoords: [number, number][] = rawCoords.map(
+          (c: [number, number]) => [c[1], c[0]]
+        );
+        const midIdx = Math.floor(latLngCoords.length / 2);
+        const markerPos = latLngCoords[midIdx] || [-6.9332, 107.7745];
+
+        const priority =
+          !props.is_eligible || props.priority_category === "Perlu validasi"
+            ? "Perlu validasi"
+            : (props.priority_category as "Tinggi" | "Sedang" | "Rendah") || "Rendah";
+
+        const color =
+          priority === "Tinggi"
+            ? "#1a5b3e"
+            : priority === "Sedang"
+            ? "#c97a26"
+            : priority === "Rendah"
+            ? "#4b5563"
+            : "#b91c1c";
+
+        return {
+          id: props.segment_id,
+          rank: props.rank || 0,
+          segmentCode: props.segment_code,
+          name: props.name,
+          corridor: props.corridor,
+          priority,
+          color,
+          badgeColor: color,
+          score: props.preference_score ?? 0,
+          brokenLights: props.broken_lights ?? 0,
+          totalLights: props.total_lights ?? 0,
+          crimeCount: props.dawn_crime_count ?? 0,
+          boardingCount: props.boarding_house_count ?? 0,
+          inspectionDate: props.inspection_date || "-",
+          coordinates: latLngCoords,
+          markerPos,
+        };
+      });
+
+      return {
+        segments,
+        summary: mapLayer.summary,
+        cycleName: mapLayer.cycle_name,
+      };
+    }
+
+    // 2. Fallback ke fetchSegments jika belum ada siklus kalkulasi
     const data = await fetchSegments({
       corridor: corridor && corridor !== "Semua koridor" ? corridor : undefined,
     });
     if (Array.isArray(data) && data.length > 0) {
-      return data.map((item: any, idx: number) => {
+      const segments: SegmentItem[] = data.map((item: any, idx: number) => {
         const coords = item.geojson_geometry?.coordinates || [];
-        const latLngCoords = coords.map((c: [number, number]) => [c[1], c[0]]);
+        const latLngCoords: [number, number][] = coords.map((c: [number, number]) => [c[1], c[0]]);
         const midIdx = Math.floor(latLngCoords.length / 2);
         const markerPos = latLngCoords[midIdx] || [-6.9332, 107.7745];
 
@@ -819,20 +850,160 @@ export async function getSegmentsData(
               ? "#4b5563"
               : "#b91c1c",
           score: item.preference_score || 0.85 - idx * 0.08,
-          brokenLights: item.observation?.broken_lights || 5,
-          totalLights: item.observation?.total_lights || 8,
-          crimeCount: item.observation?.dawn_crime_count || 3,
-          boardingCount: item.observation?.boarding_house_count || 15,
-          inspectionDate: item.observation?.inspection_date || "10 Nov 2026",
+          brokenLights: item.observation?.broken_lights ?? item.broken_lights ?? 0,
+          totalLights: item.observation?.total_lights ?? item.total_lights ?? 0,
+          crimeCount: item.observation?.dawn_crime_count ?? item.dawn_crime_count ?? 0,
+          boardingCount: item.observation?.boarding_house_count ?? item.boarding_house_count ?? 0,
+          inspectionDate: item.observation?.inspection_date || item.last_inspection_date || "-",
           coordinates: latLngCoords,
           markerPos,
         };
       });
+
+      return { segments };
     }
   } catch {}
 
-  if (corridor && corridor !== "Semua koridor") {
-    return fallbackData.filter((s) => s.corridor === corridor);
+  const filteredFallback =
+    corridor && corridor !== "Semua koridor"
+      ? fallbackData.filter((s) => s.corridor === corridor)
+      : fallbackData;
+  return { segments: filteredFallback };
+}
+
+export interface AppUserAccount {
+  id: number;
+  username: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  main_permission?: string;
+}
+
+export const DEFAULT_APP_USERS: AppUserAccount[] = [
+  {
+    id: 1,
+    username: "penilai",
+    email: "penilai@dss.local",
+    full_name: "Penilai kriteria",
+    role: "PENILAI",
+    is_active: true,
+    created_at: "2026-11-01T00:00:00Z",
+    main_permission: "Nilai dan aktifkan bobot AHP",
+  },
+  {
+    id: 2,
+    username: "pju_lead",
+    email: "pju@dss.local",
+    full_name: "Penanggung Jawab Umum",
+    role: "PJU",
+    is_active: true,
+    created_at: "2026-11-01T00:00:00Z",
+    main_permission: "Tetapkan daftar kerja PJU",
+  },
+  {
+    id: 3,
+    username: "admin",
+    email: "admin@dss.local",
+    full_name: "Admin sistem",
+    role: "ADMIN",
+    is_active: true,
+    created_at: "2026-11-01T00:00:00Z",
+    main_permission: "Kelola akun dan izin",
+  },
+];
+
+export function getRoleMainPermission(role: UserRole): string {
+  switch (role) {
+    case "PENILAI":
+      return "Nilai dan aktifkan bobot AHP";
+    case "PJU":
+      return "Tetapkan daftar kerja PJU";
+    case "ADMIN":
+      return "Kelola akun dan izin";
+    default:
+      return "Akses baca";
   }
-  return fallbackData;
+}
+
+export async function fetchUsers(): Promise<AppUserAccount[]> {
+  try {
+    const res = await fetch(`${BACKEND_API_URL}/users`, {
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    });
+    if (res.ok) {
+      const users: any[] = await res.json();
+      return users.map((u) => ({
+        id: u.id,
+        username: u.username,
+        email: u.email,
+        full_name: u.full_name,
+        role: u.role,
+        is_active: u.is_active,
+        created_at: u.created_at,
+        main_permission: getRoleMainPermission(u.role),
+      }));
+    }
+  } catch {}
+
+  if (typeof window !== "undefined") {
+    try {
+      const saved = localStorage.getItem("dss_users_cache");
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch {}
+  }
+  return DEFAULT_APP_USERS;
+}
+
+export async function updateUserRole(
+  userId: number,
+  role: UserRole
+): Promise<AppUserAccount> {
+  try {
+    const res = await fetch(`${BACKEND_API_URL}/users/${userId}`, {
+      method: "PATCH",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ role }),
+    });
+    if (res.ok) {
+      const updated = await res.json();
+      const userRes: AppUserAccount = {
+        id: updated.id,
+        username: updated.username,
+        email: updated.email,
+        full_name: updated.full_name,
+        role: updated.role,
+        is_active: updated.is_active,
+        created_at: updated.created_at,
+        main_permission: getRoleMainPermission(updated.role),
+      };
+      if (typeof window !== "undefined") {
+        try {
+          const current = await fetchUsers();
+          const next = current.map((u) => (u.id === userId ? userRes : u));
+          localStorage.setItem("dss_users_cache", JSON.stringify(next));
+        } catch {}
+      }
+      return userRes;
+    }
+  } catch {}
+
+  const current = typeof window !== "undefined" ? await fetchUsers() : [...DEFAULT_APP_USERS];
+  const target = current.find((u) => u.id === userId) || DEFAULT_APP_USERS[0];
+  const updatedTarget: AppUserAccount = {
+    ...target,
+    role,
+    main_permission: getRoleMainPermission(role),
+  };
+  if (typeof window !== "undefined") {
+    try {
+      const next = current.map((u) => (u.id === userId ? updatedTarget : u));
+      localStorage.setItem("dss_users_cache", JSON.stringify(next));
+    } catch {}
+  }
+  return updatedTarget;
 }

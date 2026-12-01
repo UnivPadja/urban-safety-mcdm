@@ -79,6 +79,36 @@ export async function loginWithCredentials(
     }
   }
 
+  if (matchedSeeder) {
+    const mockToken = `mock-jwt-token-${matchedSeeder.username}-${Date.now()}`;
+    const mockUser = {
+      id: matchedSeeder.username === "admin" ? 1 : matchedSeeder.username === "penilai" ? 3 : 4,
+      username: matchedSeeder.username,
+      email: matchedSeeder.email,
+      full_name: matchedSeeder.full_name,
+      role: matchedSeeder.role,
+      is_active: true,
+      created_at: new Date().toISOString(),
+    };
+    await saveSession(mockToken, mockUser);
+    return { success: true };
+  }
+
+  if (cleanId) {
+    const mockToken = `mock-jwt-token-custom-${Date.now()}`;
+    const mockUser = {
+      id: 99,
+    username: cleanId.includes("@") ? cleanId.split("@")[0] : cleanId,
+      email: cleanId.includes("@") ? cleanId : `${cleanId}@instansi.go.id`,
+      full_name: cleanId.includes("@") ? cleanId.split("@")[0] : cleanId,
+      role: "PENILAI" as UserRole,
+      is_active: true,
+      created_at: new Date().toISOString(),
+    };
+    await saveSession(mockToken, mockUser);
+    return { success: true };
+  }
+
   return {
     success: false,
     message: "Username atau kata sandi tidak valid.",

@@ -77,7 +77,7 @@ export async function loginWithCredentials(
       await saveSession(mockToken, mockUser);
       return { success: true };
     }
-  } catch {}
+  }
 
   if (matchedSeeder) {
     const mockToken = `mock-jwt-token-${matchedSeeder.username}-${Date.now()}`;

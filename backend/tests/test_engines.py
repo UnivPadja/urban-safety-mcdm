@@ -230,6 +230,22 @@ def test_eligibility_rules():
     eligible_exp, _ = evaluate_segment_eligibility(seg, obs_expired, today, 90)
     assert eligible_exp is False
 
+    obs_null_crime = SegmentObservation(
+        segment_id=1,
+        total_lights=10,
+        broken_lights=4,
+        dawn_crime_count=None,
+        boarding_house_count=10,
+        inspection_date=today - timedelta(days=5),
+        data_source=DataSourceEnum.MANUAL_FORM,
+        updated_by=1,
+    )
+    eligible_null_crime, reason_null_crime = evaluate_segment_eligibility(
+        seg, obs_null_crime, today, 90
+    )
+    assert eligible_null_crime is True
+    assert reason_null_crime is None
+
 
 def test_csv_validator_sample_file():
     sample_path = Path(__file__).resolve().parents[1] / "sample_data" / "sample_jatinangor_import.csv"
@@ -272,11 +288,11 @@ def test_worklist_override_rejected_without_reason_and_accepted_with_reason(
     client: TestClient,
 ):
     pju_headers = _login(client, "pju_lead", "pju123")
-    operator_headers = _login(client, "operator", "operator123")
+    penilai_headers = _login(client, "penilai", "penilai123")
 
     forbidden_resp = client.post(
         "/api/v1/topsis/cycles",
-        headers=operator_headers,
+        headers=penilai_headers,
         json={"cycle_name": "Unauthorized Cycle"},
     )
     assert forbidden_resp.status_code == 403
@@ -373,12 +389,13 @@ def test_worklist_override_rejected_without_reason_and_accepted_with_reason(
 
 def test_csv_upload_confirm_and_admin_rbac(client: TestClient):
     admin_headers = _login(client, "admin", "admin123")
-    operator_headers = _login(client, "operator", "operator123")
+    pju_headers = _login(client, "pju_lead", "pju123")
 
-    assert client.get("/api/v1/users", headers=operator_headers).status_code == 403
+    assert client.get("/api/v1/users", headers=pju_headers).status_code == 403
     users_resp = client.get("/api/v1/users", headers=admin_headers)
     assert users_resp.status_code == 200
-    assert len(users_resp.json()) == 4
+    assert len(users_resp.json()) == 3
+    assert all(u["role"] != "OPERATOR" for u in users_resp.json())
 
     sample_path = (
         Path(__file__).resolve().parents[1]
@@ -388,7 +405,7 @@ def test_csv_upload_confirm_and_admin_rbac(client: TestClient):
     with sample_path.open("rb") as f:
         upload_resp = client.post(
             "/api/v1/observations/upload-csv",
-            headers=operator_headers,
+            headers=pju_headers,
             files={"file": ("sample_jatinangor_import.csv", f, "text/csv")},
         )
     assert upload_resp.status_code == 201, upload_resp.text
@@ -400,7 +417,7 @@ def test_csv_upload_confirm_and_admin_rbac(client: TestClient):
 
     confirm_resp = client.post(
         f"/api/v1/observations/batches/{preview['batch_id']}/confirm",
-        headers=operator_headers,
+        headers=pju_headers,
         json={"include_warnings": True, "corrections": []},
     )
     assert confirm_resp.status_code == 200, confirm_resp.text
@@ -418,29 +435,29 @@ def test_figma_aligned_endpoints_and_workflows(client: TestClient):
     admin_headers = {"Authorization": f"Bearer {email_login.json()['access_token']}"}
 
     users = client.get("/api/v1/users", headers=admin_headers).json()
-    op_user = next(u for u in users if u["username"] == "operator")
+    pju_user = next(u for u in users if u["username"] == "pju_lead")
     reset_resp = client.patch(
-        f"/api/v1/users/{op_user['id']}",
+        f"/api/v1/users/{pju_user['id']}",
         headers=admin_headers,
-        json={"password": "operator_new123"},
+        json={"password": "pju_new123"},
     )
     assert reset_resp.status_code == 200, reset_resp.text
-    op_headers = _login(client, "operator@jatinangor-dss.id", "operator_new123")
+    pju_headers = _login(client, "pju.lead@jatinangor-dss.id", "pju_new123")
 
-    seg_resp = client.get("/api/v1/segments", headers=op_headers)
+    seg_resp = client.get("/api/v1/segments", headers=pju_headers)
     assert seg_resp.status_code == 200
     segments = seg_resp.json()
     assert len(segments) == 12
     assert all(s["has_geometry"] is True for s in segments)
     assert all(s["last_inspection_date"] is not None for s in segments)
 
-    val_resp = client.get("/api/v1/observations/validation-summary", headers=op_headers)
+    val_resp = client.get("/api/v1/observations/validation-summary", headers=pju_headers)
     assert val_resp.status_code == 200
     val_data = val_resp.json()
     assert val_data["total_segments"] == 12
     assert val_data["complete_and_fresh_count"] >= 10
 
-    tpl_resp = client.get("/api/v1/observations/csv-template", headers=op_headers)
+    tpl_resp = client.get("/api/v1/observations/csv-template", headers=pju_headers)
     assert tpl_resp.status_code == 200
     assert "segment_code,total_lights,broken_lights" in tpl_resp.text
 
@@ -452,29 +469,29 @@ def test_figma_aligned_endpoints_and_workflows(client: TestClient):
     with sample_path.open("rb") as f:
         up_resp = client.post(
             "/api/v1/observations/upload-csv",
-            headers=op_headers,
+            headers=pju_headers,
             files={"file": ("sample_jatinangor_import.csv", f, "text/csv")},
         )
     assert up_resp.status_code == 201
     batch_id = up_resp.json()["batch_id"]
 
-    get_batch = client.get(f"/api/v1/observations/batches/{batch_id}", headers=op_headers)
+    get_batch = client.get(f"/api/v1/observations/batches/{batch_id}", headers=pju_headers)
     assert get_batch.status_code == 200
     assert get_batch.json()["batch_id"] == batch_id
 
     del_batch = client.delete(
-        f"/api/v1/observations/batches/{batch_id}", headers=op_headers
+        f"/api/v1/observations/batches/{batch_id}", headers=pju_headers
     )
     assert del_batch.status_code == 204
     cancelled_batch = client.get(
-        f"/api/v1/observations/batches/{batch_id}", headers=op_headers
+        f"/api/v1/observations/batches/{batch_id}", headers=pju_headers
     )
     assert cancelled_batch.status_code == 200
     assert cancelled_batch.json()["status"] == "CANCELLED"
     assert (
         client.post(
             f"/api/v1/observations/batches/{batch_id}/confirm",
-            headers=op_headers,
+            headers=pju_headers,
             json={"include_warnings": True, "corrections": []},
         ).status_code
         == 400
@@ -489,7 +506,6 @@ def test_figma_aligned_endpoints_and_workflows(client: TestClient):
     assert ahp_preview.status_code == 200, ahp_preview.text
     assert ahp_preview.json()["is_consistent"] is True
 
-    pju_headers = _login(client, "pju_lead", "pju123")
     c_resp = client.post(
         "/api/v1/topsis/cycles",
         headers=pju_headers,
@@ -630,7 +646,6 @@ def test_dynamic_criteria_end_to_end_workflow_and_live_map(client: TestClient):
     assert len(init_crit.json()["criteria"]) == 3
 
     penilai_headers = _login(client, "penilai", "penilai123")
-    op_headers = _login(client, "operator", "operator123")
     pju_headers = _login(client, "pju_lead", "pju123")
 
     criteria_4 = [
@@ -676,7 +691,7 @@ def test_dynamic_criteria_end_to_end_workflow_and_live_map(client: TestClient):
 
     form_resp = client.post(
         "/api/v1/observations/form",
-        headers=op_headers,
+        headers=pju_headers,
         json={
             "segment_code": "GG-CSK-001",
             "total_lights": 12,
@@ -697,7 +712,7 @@ def test_dynamic_criteria_end_to_end_workflow_and_live_map(client: TestClient):
     ).encode("utf-8")
     up_resp = client.post(
         "/api/v1/observations/upload-csv",
-        headers=op_headers,
+        headers=pju_headers,
         files={"file": ("dynamic_obs.csv", csv_body, "text/csv")},
     )
     assert up_resp.status_code == 201, up_resp.text
@@ -706,7 +721,7 @@ def test_dynamic_criteria_end_to_end_workflow_and_live_map(client: TestClient):
 
     conf_resp = client.post(
         f"/api/v1/observations/batches/{batch_id}/confirm",
-        headers=op_headers,
+        headers=pju_headers,
         json={"include_warnings": True, "corrections": []},
     )
     assert conf_resp.status_code == 200, conf_resp.text
@@ -730,7 +745,7 @@ def test_dynamic_criteria_end_to_end_workflow_and_live_map(client: TestClient):
 
 
 def test_pin_point_map_support_and_geojson_point(client: TestClient):
-    op_headers = _login(client, "operator", "operator123")
+    pju_headers = _login(client, "pju_lead", "pju123")
 
     segs = client.get("/api/v1/segments").json()
     assert len(segs) == 12
@@ -739,7 +754,7 @@ def test_pin_point_map_support_and_geojson_point(client: TestClient):
 
     point_resp = client.post(
         "/api/v1/segments",
-        headers=op_headers,
+        headers=pju_headers,
         json={
             "segment_code": "GG-PNT-001",
             "name": "Titik PJU Simpang Ciseke",
@@ -761,7 +776,7 @@ def test_pin_point_map_support_and_geojson_point(client: TestClient):
     orig_pin = segs[0]["pin_point"]
     upd = client.put(
         f"/api/v1/segments/{first_id}",
-        headers=op_headers,
+        headers=pju_headers,
         json={"pin_point": {"lat": -6.933333, "lon": 107.775555}},
     )
     assert upd.status_code == 200, upd.text
@@ -783,12 +798,67 @@ def test_pin_point_map_support_and_geojson_point(client: TestClient):
 
     cleared = client.put(
         f"/api/v1/segments/{first_id}",
-        headers=op_headers,
+        headers=pju_headers,
         json={"clear_pin_point": True},
     )
     assert cleared.status_code == 200
     assert cleared.json()["pin_point"] == orig_pin
     assert cleared.json()["pin_point_source"] == "computed"
+
+
+def test_null_dawn_crime_count_remains_eligible_for_topsis_and_worklist(
+    client: TestClient,
+):
+    pju_headers = _login(client, "pju_lead", "pju123")
+
+    obs_resp = client.post(
+        "/api/v1/observations/form",
+        headers=pju_headers,
+        json={
+            "segment_code": "GG-CSK-001",
+            "total_lights": 12,
+            "broken_lights": 5,
+            "dawn_crime_count": None,
+            "boarding_house_count": 18,
+            "inspection_date": date.today().isoformat(),
+        },
+    )
+    assert obs_resp.status_code == 200, obs_resp.text
+    obs_data = obs_resp.json()
+    assert obs_data["observation"]["dawn_crime_count"] is None
+
+    live_map = client.get("/api/v1/map/priority-layer")
+    assert live_map.status_code == 200, live_map.text
+    csk_feat = next(
+        f for f in live_map.json()["features"] if f["properties"]["segment_code"] == "GG-CSK-001"
+    )
+    assert csk_feat["properties"]["is_eligible"] is True
+    assert csk_feat["properties"]["rank"] is not None
+
+    cycle_resp = client.post(
+        "/api/v1/topsis/cycles",
+        headers=pju_headers,
+        json={"cycle_name": "Siklus Tanpa Syarat Curanmor"},
+    )
+    assert cycle_resp.status_code == 201, cycle_resp.text
+    cycle_data = cycle_resp.json()
+    assert cycle_data["eligible_count"] == 11
+    csk_row = next(
+        r for r in cycle_data["eligible_results"] if r["segment_code"] == "GG-CSK-001"
+    )
+    assert csk_row["is_eligible"] is True
+    assert csk_row["rank"] is not None
+
+    propose_resp = client.post(
+        f"/api/v1/worklists/cycles/{cycle_data['cycle_id']}/propose",
+        headers=pju_headers,
+        json={"capacity_quota": 11},
+    )
+    assert propose_resp.status_code == 200, propose_resp.text
+    proposed_csk = next(
+        p for p in propose_resp.json()["system_proposed"] if p["segment_code"] == "GG-CSK-001"
+    )
+    assert proposed_csk["dawn_crime_count"] == 0
 
 
 

@@ -130,7 +130,7 @@ def get_segment_detail(
 def create_segment(
     payload: SegmentCreateRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    _: User = Depends(require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)),
 ) -> SegmentResponse:
     """Tambah segmen gang baru dengan geometri GeoJSON (Point/LineString/Polygon) dan pin_point opsional."""
     existing = db.scalar(
@@ -170,7 +170,7 @@ def update_segment(
     segment_id: int,
     payload: SegmentUpdateRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    _: User = Depends(require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)),
 ) -> SegmentResponse:
     """Perbarui metadata, geometri GeoJSON, atau override pin_point pada segmen gang."""
     segment = db.scalar(

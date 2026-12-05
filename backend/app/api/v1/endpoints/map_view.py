@@ -152,7 +152,7 @@ def _compute_live_ranking_from_supabase(
             required_criteria_codes=criteria_codes,
         )
         eligibility_map[seg.id] = (is_eligible, reason)
-        if is_eligible and obs is not None and obs.dawn_crime_count is not None:
+        if is_eligible and obs is not None:
             obs_map = build_observation_criteria_map(obs)
             numeric_criteria = {
                 code: float(obs_map[code])
@@ -164,7 +164,7 @@ def _compute_live_ranking_from_supabase(
                     segment_id=seg.id,
                     segment_code=seg.segment_code,
                     broken_lights=obs.broken_lights,
-                    dawn_crime_count=obs.dawn_crime_count,
+                    dawn_crime_count=obs.dawn_crime_count if obs.dawn_crime_count is not None else 0,
                     boarding_house_count=obs.boarding_house_count,
                     criteria_values=numeric_criteria,
                 )

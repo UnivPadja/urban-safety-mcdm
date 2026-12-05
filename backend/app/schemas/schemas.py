@@ -130,11 +130,11 @@ class UserCreateRequest(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "username": "operator_ciseke",
-                "email": "operator.ciseke@jatinangor-dss.id",
-                "full_name": "Operator Lapangan Ciseke",
+                "username": "pju_ciseke",
+                "email": "pju.ciseke@jatinangor-dss.id",
+                "full_name": "Penanggung Jawab PJU Ciseke",
                 "password": "password123",
-                "role": "OPERATOR",
+                "role": "PENANGGUNG_JAWAB_PJU",
                 "is_active": True,
             }
         }

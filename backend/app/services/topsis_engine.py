@@ -100,8 +100,6 @@ def evaluate_segment_eligibility(
             False,
             f"Data observasi kedaluwarsa ({age_days} hari > batas {expiry_days} hari).",
         )
-    if observation.dawn_crime_count is None:
-        return False, "Data rekap curanmor dini hari belum lengkap (null)."
     if observation.broken_lights <= 0:
         return False, "Tidak ada lampu PJU mati (0 kerusakan)"
 

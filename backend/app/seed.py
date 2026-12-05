@@ -39,7 +39,6 @@ def seed_database(db: Session | None = None) -> None:
     try:
         default_users = [
             ("admin", "admin@jatinangor-dss.id", "Administrator Sistem", UserRole.ADMIN, "admin123"),
-            ("operator", "operator@jatinangor-dss.id", "Operator Lapangan Jatinangor", UserRole.OPERATOR, "operator123"),
             ("penilai", "penilai@jatinangor-dss.id", "Pakar Penilai AHP", UserRole.PENILAI, "penilai123"),
             ("pju_lead", "pju.lead@jatinangor-dss.id", "Penanggung Jawab PJU", UserRole.PENANGGUNG_JAWAB_PJU, "pju123"),
         ]
@@ -61,7 +60,7 @@ def seed_database(db: Session | None = None) -> None:
             else:
                 user_map[username] = existing
 
-        operator_user = user_map["operator"]
+        pju_user = user_map["pju_lead"]
         penilai_user = user_map["penilai"]
 
         # Koordinat garis tengah (centerline) asli OpenStreetMap untuk 12 gang di Jatinangor.
@@ -301,7 +300,7 @@ def seed_database(db: Session | None = None) -> None:
                         boarding_house_count=kost_c,
                         inspection_date=today - timedelta(days=days_ago),
                         data_source=DataSourceEnum.MANUAL_FORM,
-                        updated_by=operator_user.id,
+                        updated_by=pju_user.id,
                     )
                 )
 
@@ -400,13 +399,13 @@ def seed_database(db: Session | None = None) -> None:
                 else:
                     snapshots_by_segment[seg.id] = {}
 
-                if is_el and obs is not None and obs.dawn_crime_count is not None:
+                if is_el and obs is not None:
                     eligible_inputs.append(
                         TOPSISInputItem(
                             segment_id=seg.id,
                             segment_code=seg.segment_code,
                             broken_lights=obs.broken_lights,
-                            dawn_crime_count=obs.dawn_crime_count,
+                            dawn_crime_count=obs.dawn_crime_count if obs.dawn_crime_count is not None else 0,
                             boarding_house_count=obs.boarding_house_count,
                         )
                     )

@@ -201,7 +201,7 @@ def run_topsis_cycle(
             obs_criteria_map = {}
             snapshots_by_segment[seg.id] = {}
 
-        if is_eligible and obs is not None and obs.dawn_crime_count is not None:
+        if is_eligible and obs is not None:
             numeric_criteria = {
                 code: float(obs_criteria_map[code])
                 for code in criteria_codes
@@ -212,7 +212,7 @@ def run_topsis_cycle(
                     segment_id=seg.id,
                     segment_code=seg.segment_code,
                     broken_lights=obs.broken_lights,
-                    dawn_crime_count=obs.dawn_crime_count,
+                    dawn_crime_count=obs.dawn_crime_count if obs.dawn_crime_count is not None else 0,
                     boarding_house_count=obs.boarding_house_count,
                     criteria_values=numeric_criteria,
                 )

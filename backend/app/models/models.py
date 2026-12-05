@@ -38,7 +38,6 @@ def _enum_values(enum_cls: type[enum.Enum]) -> list[str]:
 
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
-    OPERATOR = "OPERATOR"
     PENILAI = "PENILAI"
     PENANGGUNG_JAWAB_PJU = "PENANGGUNG_JAWAB_PJU"
 

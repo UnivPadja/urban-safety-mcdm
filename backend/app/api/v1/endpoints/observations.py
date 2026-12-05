@@ -140,7 +140,9 @@ def _upsert_observation(
 def submit_observation_form(
     payload: ObservationFormRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    current_user: User = Depends(
+        require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)
+    ),
 ) -> ObservationFormResponse:
     """Simpan atau perbarui observasi segmen beserta nilai kriteria dinamis melalui form manual."""
     segment: AlleySegment | None = None
@@ -166,7 +168,7 @@ def submit_observation_form(
         )
     if payload.dawn_crime_count is None:
         warnings.append(
-            "INCOMPLETE_CRIME_DATA: Nilai dawn_crime_count kosong; segmen akan tidak layak evaluasi TOPSIS sampai dilengkapi."
+            "INCOMPLETE_CRIME_DATA: Nilai dawn_crime_count kosong; nilai curanmor dianggap 0 saat evaluasi TOPSIS hingga dilengkapi."
         )
 
     extra_codes = _get_active_extra_criteria_codes(db)
@@ -213,7 +215,9 @@ def submit_observation_form(
 async def upload_csv_preview(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    current_user: User = Depends(
+        require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)
+    ),
 ) -> CSVUploadPreviewResponse:
     """Unggah file CSV, jalankan validasi awal (termasuk kriteria dinamis aktif), lalu simpan ke staging."""
     filename = file.filename or "uploaded_observations.csv"
@@ -269,7 +273,9 @@ def confirm_csv_batch(
     batch_id: str,
     payload: CSVConfirmRequest = Body(default_factory=CSVConfirmRequest),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    current_user: User = Depends(
+        require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)
+    ),
 ) -> CSVConfirmResponse:
     """Konfirmasi dan simpan baris valid/terkoreksi dari staging ke segment_observations dan segment_criterion_values."""
     batch = db.get(CSVImportBatch, batch_id)
@@ -562,7 +568,7 @@ def download_csv_template(
 def get_csv_batch_preview(
     batch_id: str,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    _: User = Depends(require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)),
 ) -> CSVUploadPreviewResponse:
     """Ambil pratinjau hasil validasi batch CSV yang tersimpan di staging."""
     batch = db.get(CSVImportBatch, batch_id)
@@ -589,7 +595,7 @@ def get_csv_batch_preview(
 def cancel_csv_batch(
     batch_id: str,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.OPERATOR, UserRole.ADMIN)),
+    _: User = Depends(require_roles(UserRole.PENANGGUNG_JAWAB_PJU, UserRole.ADMIN)),
 ) -> None:
     """Batalkan batch staging CSV yang masih tertunda sebelum dikonfirmasi."""
     batch = db.get(CSVImportBatch, batch_id)

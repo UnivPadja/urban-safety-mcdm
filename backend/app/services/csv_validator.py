@@ -228,7 +228,7 @@ def validate_csv_observations(
                     {
                         "code": "INCOMPLETE_CRIME_DATA",
                         "severity": "WARNING",
-                        "message": "Data rekap curanmor dini hari (dawn_crime_count) kosong; segmen akan dianggap tidak layak evaluasi TOPSIS hingga dilengkapi.",
+                        "message": "Data rekap curanmor dini hari (dawn_crime_count) kosong; nilai curanmor dianggap 0 saat evaluasi TOPSIS hingga dilengkapi.",
                     }
                 )
             elif dawn_crime_count is not None and dawn_crime_count < 0:

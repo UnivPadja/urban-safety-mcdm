@@ -60,9 +60,9 @@ def _to_candidate_item(row: CycleRankingResult) -> WorklistCandidateItem:
         corridor=row.segment.corridor,
         rank=int(row.rank or 0),
         preference_score=float(row.preference_score or 0.0),
-        broken_lights=int(snap.get("broken_lights", 0)),
-        dawn_crime_count=int(snap.get("dawn_crime_count", 0)),
-        boarding_house_count=int(snap.get("boarding_house_count", 0)),
+        broken_lights=int(snap.get("broken_lights") or 0),
+        dawn_crime_count=int(snap.get("dawn_crime_count") or 0),
+        boarding_house_count=int(snap.get("boarding_house_count") or 0),
         is_tie_broken=row.is_tie_broken,
     )
 
@@ -200,10 +200,10 @@ def build_worklist_detail(
                 corridor=row.segment.corridor,
                 rank=int(row.rank or 0),
                 preference_score=float(row.preference_score or 0.0),
-                total_lights=int(snap.get("total_lights", 0)),
-                broken_lights=int(snap.get("broken_lights", 0)),
-                dawn_crime_count=int(snap.get("dawn_crime_count", 0)),
-                boarding_house_count=int(snap.get("boarding_house_count", 0)),
+                total_lights=int(snap.get("total_lights") or 0),
+                broken_lights=int(snap.get("broken_lights") or 0),
+                dawn_crime_count=int(snap.get("dawn_crime_count") or 0),
+                boarding_house_count=int(snap.get("boarding_house_count") or 0),
                 choice_status=(
                     "USULAN_SISTEM" if seg_id in proposed_set else "PILIHAN_OVERRIDE"
                 ),

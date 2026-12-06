@@ -45,6 +45,7 @@ def _to_observation_brief(obs: SegmentObservation | None) -> ObservationBriefRes
     )
 
 
+# Bentuk respons segmen sekaligus selesaikan koordinat pin_point (kustom atau dihitung otomatis dari geometri).
 def _to_segment_response(seg: AlleySegment) -> SegmentResponse:
     obs_brief = _to_observation_brief(seg.observation)
     pin_dict, pin_source = resolve_pin_point(seg.geojson_geometry, seg.pin_point)
@@ -78,6 +79,7 @@ def list_segments(
     _: User | None = Depends(get_optional_user),
 ) -> list[SegmentResponse]:
     """Ambil daftar segmen gang dari Supabase beserta pin_point dan observasi terbaru."""
+    # Muat relasi observasi dan nilai kriteria sekaligus (selectinload) untuk menghindari N+1 query.
     stmt = select(AlleySegment).options(
         selectinload(AlleySegment.observation).selectinload(
             SegmentObservation.criterion_values
@@ -194,6 +196,7 @@ def update_segment(
         segment.corridor = payload.corridor
     if payload.geojson_geometry is not None:
         segment.geojson_geometry = payload.geojson_geometry.model_dump()
+    # Jika clear_pin_point=True, hapus pin kustom agar kembali memakai titik tengah otomatis geometri.
     if payload.clear_pin_point:
         segment.pin_point = None
     elif payload.pin_point is not None:

@@ -10,6 +10,7 @@ import pandas as pd
 
 from app.services.ahp_engine import CORE_CRITERIA_CODES
 
+# Kolom minimum yang wajib ada pada header file CSV impor observasi.
 REQUIRED_CSV_COLUMNS = {
     "segment_code",
     "total_lights",
@@ -29,6 +30,7 @@ class CSVValidationSummary:
     rows: list[dict[str, Any]]
 
 
+# Parser angka bulat yang menerima nilai kosong/NA dan angka desimal bulat seperti "5.0" dari ekspor Excel.
 def _parse_int(raw: str) -> tuple[int | None, bool]:
     cleaned = raw.strip()
     if cleaned == "" or cleaned.lower() in {"nan", "null", "none", "na"}:
@@ -55,6 +57,7 @@ def _parse_float(raw: str) -> tuple[float | None, bool]:
     return val, False
 
 
+# Dukung format tanggal ISO (YYYY-MM-DD) maupun format lokal Indonesia (DD/MM/YYYY, DD-MM-YYYY).
 def _parse_date(raw: str) -> date:
     cleaned = raw.strip()
     if not cleaned:
@@ -75,6 +78,7 @@ def validate_csv_observations(
     extra_criteria_codes: Sequence[str] | None = None,
 ) -> CSVValidationSummary:
     """Validasi tiap baris CSV observasi (termasuk kolom kriteria dinamis) dan tandai status VALID/WARNING/ERROR."""
+    # Pakai utf-8-sig agar BOM yang sering ditambahkan Excel di awal file CSV ikut dibersihkan.
     try:
         text = csv_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -118,6 +122,7 @@ def validate_csv_observations(
     warning_count = 0
     error_count = 0
 
+    # Nomor baris mengikuti nomor baris file CSV asli (baris 1 adalah header, data mulai baris 2).
     for idx, row in df.iterrows():
         row_number = int(idx) + 2
         raw_code = str(row["segment_code"]).strip().upper()
@@ -192,6 +197,7 @@ def validate_csv_observations(
                 }
             )
 
+        # Cek konsistensi jumlah lampu terpasang dan lampu mati (non-negatif, broken <= total).
         if total_lights is not None and total_lights < 0:
             issues.append(
                 {
@@ -221,6 +227,7 @@ def validate_csv_observations(
                 }
             )
 
+        # Data curanmor kosong hanya menjadi WARNING agar baris tetap bisa disimpan ke staging.
         try:
             dawn_crime_count, missing_crime = _parse_int(str(row["dawn_crime_count"]))
             if missing_crime:
@@ -277,6 +284,7 @@ def validate_csv_observations(
                 }
             )
 
+        # Tanggal inspeksi melampaui batas usia (90 hari) diberi WARNING, format salah diberi ERROR.
         parsed_date_str: str | None = None
         try:
             parsed_date = _parse_date(str(row["inspection_date"]))
@@ -345,6 +353,7 @@ def validate_csv_observations(
                     }
                 )
 
+        # Tentukan status akhir baris berdasarkan tingkat temuan tertinggi: ERROR > WARNING > VALID.
         has_error = any(issue["severity"] == "ERROR" for issue in issues)
         has_warning = any(issue["severity"] == "WARNING" for issue in issues)
         if has_error:

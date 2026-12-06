@@ -8,6 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from app.core.config import settings
 
 
+# pool_pre_ping memastikan koneksi putus (idle timeout Supabase) otomatis disambung ulang.
 def _build_engine():
     return create_engine(
         settings.DATABASE_URL,
@@ -23,6 +24,7 @@ class Base(DeclarativeBase):
     pass
 
 
+# Dependency FastAPI untuk menyediakan satu sesi DB per request lalu menutupnya otomatis.
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
@@ -37,6 +39,7 @@ def init_db() -> None:
 
     Base.metadata.create_all(bind=engine)
 
+    # Migrasi aditif aman untuk database lama agar kolom baru tetap terbuat tanpa drop tabel.
     if engine.dialect.name == "postgresql":
         additive_migrations = [
             "ALTER TABLE alley_segments ADD COLUMN IF NOT EXISTS pin_point JSONB",

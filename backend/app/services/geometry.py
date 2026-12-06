@@ -30,6 +30,7 @@ def _linestring_midpoint(coords: list[Any]) -> dict[str, float] | None:
     if total_length <= 0.0:
         return {"lat": round(points[0][1], 6), "lon": round(points[0][0], 6)}
 
+    # Telusuri tiap ruas garis hingga mencapai setengah panjang total lalu interpolasi koordinatnya.
     half = total_length / 2.0
     traversed = 0.0
     for idx, seg_len in enumerate(seg_lengths):
@@ -54,6 +55,7 @@ def _polygon_centroid(coords: list[Any]) -> dict[str, float] | None:
     ]
     if not outer_ring:
         return None
+    # Abaikan titik penutup yang duplikat dengan titik awal agar rata-rata centroid tidak bias.
     if len(outer_ring) > 1 and outer_ring[0] == outer_ring[-1]:
         outer_ring = outer_ring[:-1]
     avg_lon = sum(pt[0] for pt in outer_ring) / len(outer_ring)
@@ -82,6 +84,7 @@ def resolve_pin_point(
     if not isinstance(geojson_geometry, dict):
         return None, "computed"
 
+    # Konversi koordinat GeoJSON [lon, lat] menjadi dict {"lat", "lon"} sesuai tipe geometrinya.
     geom_type = geojson_geometry.get("type")
     coords = geojson_geometry.get("coordinates")
 

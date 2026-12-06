@@ -42,6 +42,7 @@ from app.services.topsis_engine import build_observation_criteria_map
 router = APIRouter(prefix="/observations", tags=["Observations & CSV Import"])
 
 
+# Ambil kode kriteria dinamis non-inti dari versi AHP aktif untuk memvalidasi kelengkapan observasi.
 def _get_active_extra_criteria_codes(db: Session) -> list[str]:
     active_ahp = db.scalar(
         select(AHPWeightVersion)
@@ -75,6 +76,7 @@ def _to_observation_brief(obs: SegmentObservation) -> ObservationBriefResponse:
     )
 
 
+# Simpan observasi baru atau timpa observasi lama milik segmen yang sama (relasi 1-ke-1), lalu sinkronkan kriteria tambahan.
 def _upsert_observation(
     db: Session,
     segment_id: int,
@@ -160,6 +162,7 @@ def submit_observation_form(
             detail="UNKNOWN_SEGMENT_CODE: Segmen gang tidak ditemukan.",
         )
 
+    # Peringatan usia data atau data kosong tetap dikembalikan ke klien tanpa memblokir penyimpanan.
     warnings: list[str] = []
     age_days = (date.today() - payload.inspection_date).days
     if age_days > settings.INSPECTION_EXPIRY_DAYS:
@@ -193,6 +196,7 @@ def submit_observation_form(
     )
     assert loaded_obs is not None
 
+    # Cek kelengkapan kriteria dinamis setelah commit agar peta nilai kriteria terbaru ikut terbaca.
     if extra_codes:
         obs_map = build_observation_criteria_map(loaded_obs)
         missing_extra = [c for c in extra_codes if obs_map.get(c) is None]
@@ -245,6 +249,7 @@ async def upload_csv_preview(
             detail=str(exc),
         ) from exc
 
+    # Simpan hasil validasi awal ke tabel staging csv_import_batches sebelum dikonfirmasi ke tabel utama.
     batch = CSVImportBatch(
         uploaded_by=current_user.id,
         filename=filename,
@@ -301,6 +306,7 @@ def confirm_csv_batch(
     seen_codes: set[str] = set()
     updated_payload: list[dict[str, Any]] = []
 
+    # Terapkan koreksi per nomor baris (jika ada), lalu saring baris ERROR atau WARNING yang tidak diikutkan.
     for row in batch.rows_payload:
         row_num = int(row["row_number"])
         if row_num in corrections_by_row:
@@ -369,6 +375,7 @@ def confirm_csv_batch(
             skipped_error_count += 1
             continue
 
+        # Pastikan tidak ada dua baris menunjuk kode segmen sama dalam satu konfirmasi batch.
         code = str(candidate["segment_code"]).strip().upper()
         if code in seen_codes:
             raise HTTPException(
@@ -378,6 +385,7 @@ def confirm_csv_batch(
         seen_codes.add(code)
         rows_to_commit.append(candidate)
 
+    # Commit seluruh baris valid ke tabel observasi utama lalu tandai batch staging sebagai CONFIRMED.
     committed_codes: list[str] = []
     for item in rows_to_commit:
         code = str(item["segment_code"]).strip().upper()
@@ -440,6 +448,7 @@ def get_observation_validation_summary(
     missing_items: list[ObservationValidationAlertItem] = []
     complete_and_fresh = 0
 
+    # Kelompokkan setiap segmen aktif ke kategori belum ada observasi, kedaluwarsa (>90 hari), atau indikator belum lengkap.
     for seg in segments:
         obs = seg.observation
         if obs is None:

@@ -74,6 +74,7 @@ def get_active_criteria(
             criteria=[AHPCriterionResponse(**c) for c in criteria_dicts],
         )
 
+    # Jika belum ada versi AHP aktif di database, kembalikan bobot default 3 kriteria bawaan.
     fallback_weights = [0.2970, 0.5396, 0.1634]
     return ActiveCriteriaResponse(
         ahp_version_id=None,
@@ -160,6 +161,7 @@ def create_ahp_version(
             detail=str(exc),
         ) from exc
 
+    # Gerbang konsistensi: versi baru hanya boleh langsung diaktifkan jika CR <= 0.10, lalu nonaktifkan versi lama.
     should_activate = bool(payload.activate_immediately and result.is_consistent)
     if should_activate:
         db.execute(update(AHPWeightVersion).values(is_active=False))
@@ -234,6 +236,7 @@ def activate_ahp_version(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Versi bobot AHP dengan ID {version_id} tidak ditemukan.",
         )
+    # Tolak aktivasi versi bobot yang melampaui ambang konsistensi Saaty (CR > 0.10).
     if not version.is_consistent:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

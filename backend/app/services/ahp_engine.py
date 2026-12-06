@@ -26,10 +26,12 @@ RANDOM_INDEX: dict[int, float] = {
     15: 1.59,
 }
 
+# Batas kriteria dinamis (1-15) dan ambang batas konsistensi Saaty (CR <= 0.10).
 MIN_CRITERIA = 1
 MAX_CRITERIA = 15
 CR_THRESHOLD: float = 0.10
 
+# Tiga kriteria bawaan yang juga memiliki kolom khusus pada tabel observasi dan bobot AHP.
 CORE_CRITERIA_CODES = ("broken_lights", "dawn_crime_count", "boarding_house_count")
 
 DEFAULT_CRITERIA: list[dict[str, str]] = [
@@ -118,6 +120,7 @@ def calculate_ahp(
     if not np.all(np.isfinite(matrix)) or np.any(matrix <= 0.0):
         raise ValueError("Seluruh elemen matriks AHP harus bernilai numerik positif (> 0).")
 
+    # Pastikan diagonal bernilai 1 dan pasangan simetris bersifat resiprokal (a_ij * a_ji ~ 1).
     for i in range(n):
         if abs(matrix[i, i] - 1.0) > 1e-6:
             raise ValueError(
@@ -163,10 +166,12 @@ def calculate_ahp(
                 {"code": code, "label": label or code, "direction": direction}
             )
 
+    # Normalisasi kolom lalu rata-rata baris untuk menaksir vektor bobot prioritas w_i.
     col_sums = np.sum(matrix, axis=0)
     normalized_matrix = matrix / col_sums
     weights = np.mean(normalized_matrix, axis=1)
 
+    # Matriks 1x1 atau 2x2 selalu konsisten secara matematis sehingga CR ditetapkan 0.
     if n <= 2:
         lambda_max = float(n)
         ci = 0.0
@@ -174,9 +179,11 @@ def calculate_ahp(
         cr = 0.0
         is_consistent = True
     else:
+        # Taksir lambda_max dari rata-rata (Aw)_i / w_i, lalu hitung CI dan CR = CI / RI_n.
         weighted_sum = matrix @ weights
         lambda_max = float(np.mean(weighted_sum / weights))
         ci = float((lambda_max - float(n)) / float(n - 1))
+        # Koreksi galat pembulatan floating-point kecil agar CI tidak bernilai negatif mikro.
         if -1e-12 <= ci < 0.0:
             ci = 0.0
         ri = float(RANDOM_INDEX[n])

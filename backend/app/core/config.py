@@ -23,12 +23,15 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
 
+    # Wajib mengarah ke PostgreSQL Supabase; dibaca dari backend/.env.
     DATABASE_URL: str
 
+    # Pengaturan token autentikasi JWT (masa berlaku default 8 jam).
     JWT_SECRET_KEY: str = "dss-jatinangor-dev-secret-key-change-in-production-32chars"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
 
+    # Observasi lebih tua dari batas ini dianggap kedaluwarsa saat filter kelayakan TOPSIS.
     INSPECTION_EXPIRY_DAYS: int = 90
 
     CORS_ORIGINS: List[str] = [
@@ -67,6 +70,7 @@ class Settings(BaseSettings):
         return value
 
 
+# Cache objek Settings agar file .env tidak dibaca berulang kali per request.
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

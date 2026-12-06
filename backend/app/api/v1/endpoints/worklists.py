@@ -86,6 +86,7 @@ def propose_worklist(
             detail="Siklus ini tidak memiliki segmen eligible untuk diusulkan.",
         )
 
+    # Bagi segmen layak berdasarkan kuota K menjadi usulan utama (Top-K) dan daftar cadangan.
     proposed = [_to_candidate_item(r) for r in eligible[: payload.capacity_quota]]
     reserves = [_to_candidate_item(r) for r in eligible[payload.capacity_quota :]]
     return WorklistProposeResponse(
@@ -113,6 +114,7 @@ def finalize_worklist(
 ) -> WorklistDecisionResponse:
     """Tetapkan daftar kerja final dan wajibkan alasan minimal 10 karakter jika berbeda dari usulan sistem."""
     cycle = _get_cycle_with_results(db, cycle_id)
+    # Satu siklus hanya dapat difinalisasi satu kali agar jejak keputusan tidak tertimpa.
     if (
         cycle.worklist_decision is not None
         or cycle.status == CycleStatus.WORKLIST_FINALIZED
@@ -139,9 +141,11 @@ def finalize_worklist(
             detail=f"Segmen dengan ID {invalid_ids} tidak valid atau tidak berstatus eligible pada siklus ini.",
         )
 
+    # Override dihitung dari perbedaan himpunan anggota (set), sehingga perubahan urutan saja bukan override.
     system_proposed_ids = [r.segment_id for r in eligible[: payload.capacity_quota]]
     is_overridden = set(payload.final_selected_segment_ids) != set(system_proposed_ids)
 
+    # Wajibkan alasan minimal 10 karakter ketika pengambil keputusan mengganti usulan sistem.
     cleaned_reason = (
         payload.override_reason.strip() if payload.override_reason is not None else ""
     )
@@ -210,6 +214,7 @@ def build_worklist_detail(
             )
         )
 
+    # Kumpulkan segmen usulan sistem yang tersingkir akibat override sebagai pembanding audit.
     replaced_proposed_segments: list[WorklistCandidateItem] = []
     for seg_id in decision.system_proposed_segment_ids:
         if seg_id in selected_set:

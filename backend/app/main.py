@@ -11,6 +11,7 @@ from app.core.database import init_db
 from app.seed import seed_database
 
 
+# Dijalankan otomatis saat server FastAPI menyala agar tabel dan data awal selalu siap.
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Pastikan skema tabel dan data awal Supabase siap saat aplikasi dijalankan."""
@@ -35,6 +36,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Izinkan frontend Next.js (origin di CORS_ORIGINS) mengirim request dengan header Authorization.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -43,6 +45,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Daftarkan seluruh endpoint API di bawah prefix /api/v1.
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 

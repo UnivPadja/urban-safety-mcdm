@@ -30,6 +30,7 @@ from app.services.topsis_engine import (
 
 def seed_database(db: Session | None = None) -> None:
     """Isi akun awal, 12 segmen gang Jatinangor, observasi lapangan, bobot AHP aktif, dan siklus awal jika belum ada."""
+    # Buka sesi sendiri jika dipanggil langsung dari startup/CLI; pakai sesi luar saat testing.
     own_session = db is None
     if own_session:
         init_db()
@@ -37,6 +38,7 @@ def seed_database(db: Session | None = None) -> None:
 
     assert db is not None
     try:
+        # Buat 3 akun peran RBAC bawaan jika username-nya belum terdaftar.
         default_users = [
             ("admin", "admin@jatinangor-dss.id", "Administrator Sistem", UserRole.ADMIN, "admin123"),
             ("penilai", "penilai@jatinangor-dss.id", "Pakar Penilai AHP", UserRole.PENILAI, "penilai123"),
@@ -256,6 +258,7 @@ def seed_database(db: Session | None = None) -> None:
             },
         ]
 
+        # Perbarui geometri lama yang masih berupa garis sederhana (<= 3 titik) dengan centerline OSM.
         today = date.today()
         for item in sample_segments:
             segment = db.scalar(
@@ -289,6 +292,7 @@ def seed_database(db: Session | None = None) -> None:
                     SegmentObservation.segment_id == segment.id
                 )
             )
+            # Format tuple obs: (total_lights, broken_lights, dawn_crime_count, boarding_house_count, usia_hari).
             if existing_obs is None:
                 total_l, broken_l, crime_c, kost_c, days_ago = item["obs"]
                 db.add(
@@ -304,6 +308,7 @@ def seed_database(db: Session | None = None) -> None:
                     )
                 )
 
+        # Buat versi bobot AHP awal (matriks 3x3 konsisten, CR ~ 0.008) jika belum ada versi aktif.
         # C1 = Kerusakan Lampu PJU, C2 = Curanmor Dini Hari, C3 = Kepadatan Indekos
         existing_active_ahp = db.scalar(
             select(AHPWeightVersion).where(AHPWeightVersion.is_active.is_(True))
@@ -344,6 +349,7 @@ def seed_database(db: Session | None = None) -> None:
                     )
                 )
             db.flush()
+        # Isi baris ahp_version_criteria jika versi AHP lama belum memiliki rincian kriteria dinamis.
         else:
             existing_criteria = db.scalars(
                 select(AHPVersionCriterion).where(
@@ -364,6 +370,7 @@ def seed_database(db: Session | None = None) -> None:
                     )
                 db.flush()
 
+        # Jalankan satu siklus TOPSIS awal agar peta dan tabel peringkat langsung terisi saat aplikasi dibuka.
         existing_cycle = db.scalar(select(EvaluationCycle).limit(1))
         if existing_cycle is None and existing_active_ahp is not None:
             pju_user = user_map["pju_lead"]

@@ -788,6 +788,8 @@ export interface CycleRankingItemResponse {
   weighted_c1: number | null;
   weighted_c2: number | null;
   weighted_c3: number | null;
+  normalized_values?: Record<string, number> | null;
+  weighted_values?: Record<string, number> | null;
   d_plus: number | null;
   d_minus: number | null;
   preference_score: number | null;
@@ -805,6 +807,14 @@ export interface TOPSISCycleDetailResponse {
     w_light_damage?: number;
     w_dawn_crime?: number;
     w_boarding_density?: number;
+    weights_map?: Record<string, number>;
+    criteria?: Array<{
+      code: string;
+      label: string;
+      direction: "max" | "min";
+      weight: number;
+    }>;
+    cr?: number;
     version_name?: string;
   };
   status: "RANKED" | "WORKLIST_FINALIZED";
@@ -831,6 +841,17 @@ export async function runTOPSISCycle(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || "Gagal menjalankan siklus pemeringkatan TOPSIS.");
+  }
+  return await res.json();
+}
+
+export async function getLatestTOPSISCycle(): Promise<TOPSISCycleDetailResponse> {
+  const res = await fetch(`${BACKEND_API_URL}/topsis/cycles/latest`, {
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Gagal mengambil siklus TOPSIS terbaru.");
   }
   return await res.json();
 }

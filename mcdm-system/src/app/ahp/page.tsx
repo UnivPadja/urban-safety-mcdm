@@ -1,70 +1,174 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   calculateAHPPreview,
-  fetchAHPVersions,
+  calculateAHPLocal,
+  fetchAHPBootstrap,
   createAHPVersion,
   activateAHPVersion,
-  AHPCalculateResponse,
+  AHPCriterionInput,
   AHPVersionResponse,
+  DEFAULT_AHP_CRITERIA,
+  DEFAULT_AHP_SEED_MATRIX,
 } from "../../lib/api";
-import { getClientUser, isPrivilegedRole, UserResponse } from "../../lib/auth";
+import { getClientUser, UserResponse } from "../../lib/auth";
 
-interface Criterion {
+interface CriterionUI {
   id: string;
   name: string;
   description: string;
+  direction: "max" | "min";
 }
 
 interface CriteriaPair {
-  crit1: Criterion;
-  crit2: Criterion;
+  crit1: CriterionUI;
+  crit2: CriterionUI;
   key: string;
 }
 
-const INITIAL_CRITERIA: Criterion[] = [
-  { id: "c1", name: "Proporsi lampu mati", description: "Persentase lampu rusak dari total lampu di segmen" },
-  { id: "c2", name: "Curanmor dini hari", description: "Jumlah insiden kriminalitas pukul 00.00–05.00 WIB" },
-  { id: "c3", name: "Indekos dilayani", description: "Jumlah unit indekos/kost mahasiswa yang terlayani" },
-];
+interface ComparisonEntry {
+  preferred: string;
+  intensity: number;
+}
 
-// Tabel Random Index (Saaty)
-const RI_TABLE: Record<number, number> = {
-  1: 0.0,
-  2: 0.0,
-  3: 0.58,
-  4: 0.9,
-  5: 1.12,
-  6: 1.24,
-  7: 1.32,
-  8: 1.41,
-  9: 1.45,
-  10: 1.49,
+const CORE_DESCRIPTIONS: Record<string, string> = {
+  broken_lights: "Jumlah atau proporsi lampu PJU yang mati/rusak di segmen gang",
+  dawn_crime_count: "Jumlah insiden kriminalitas pukul 00.00-05.00 WIB",
+  boarding_house_count: "Jumlah unit indekos/kost mahasiswa yang terlayani",
+  road_width_m: "Lebar akses gang dalam meter (cost: makin sempit makin prioritas)",
 };
+
+const INITIAL_CALC = calculateAHPLocal(DEFAULT_AHP_SEED_MATRIX, DEFAULT_AHP_CRITERIA);
+
+function toCriterionUI(
+  c: { code: string; label: string; direction?: "max" | "min" },
+  customDesc?: string
+): CriterionUI {
+  return {
+    id: c.code,
+    name: c.label,
+    description:
+      customDesc ||
+      CORE_DESCRIPTIONS[c.code] ||
+      (c.direction === "min"
+        ? "Kriteria biaya (cost): semakin kecil nilai semakin diprioritaskan"
+        : "Kriteria manfaat (benefit): semakin besar nilai semakin diprioritaskan"),
+    direction: c.direction === "min" ? "min" : "max",
+  };
+}
+
+function matrixToComparisons(
+  critList: CriterionUI[],
+  matrix: number[][]
+): Record<string, ComparisonEntry> {
+  const result: Record<string, ComparisonEntry> = {};
+  for (let i = 0; i < critList.length; i++) {
+    for (let j = i + 1; j < critList.length; j++) {
+      const idA = critList[i].id;
+      const idB = critList[j].id;
+      const key = `${idA}-${idB}`;
+      const rawVal = matrix?.[i]?.[j] ?? 1.0;
+
+      if (Math.abs(rawVal - 1.0) < 1e-4) {
+        result[key] = { preferred: "equal", intensity: 1 };
+      } else if (rawVal > 1.0) {
+        const rounded = Math.round(rawVal);
+        const intensity =
+          Math.abs(rawVal - rounded) < 1e-3
+            ? Math.min(9, Math.max(1, rounded))
+            : Number(rawVal.toFixed(2));
+        result[key] = { preferred: idA, intensity };
+      } else {
+        const inv = rawVal > 0 ? 1.0 / rawVal : 1.0;
+        const rounded = Math.round(inv);
+        const intensity =
+          Math.abs(inv - rounded) < 1e-3
+            ? Math.min(9, Math.max(1, rounded))
+            : Number(inv.toFixed(2));
+        result[key] = { preferred: idB, intensity };
+      }
+    }
+  }
+  return result;
+}
+
+function getRatio(preferred: string, intensity: number, item1Id: string): number {
+  if (preferred === "equal") return 1.0;
+  if (preferred === item1Id) return intensity;
+  return 1.0 / intensity;
+}
+
+function buildPairwiseMatrix(
+  critList: CriterionUI[],
+  compMap: Record<string, ComparisonEntry>
+): number[][] {
+  const n = critList.length;
+  const matrix: number[][] = Array.from({ length: n }, () =>
+    Array.from({ length: n }, () => 1.0)
+  );
+
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const idA = critList[i].id;
+      const idB = critList[j].id;
+      const key = `${idA}-${idB}`;
+      const comp = compMap[key] || { preferred: "equal", intensity: 1 };
+      const val = getRatio(comp.preferred, comp.intensity, idA);
+      matrix[i][j] = val;
+      matrix[j][i] = 1.0 / val;
+    }
+  }
+  return matrix;
+}
+
+function slugifyCriterionCode(label: string, existingIds: Set<string>): string {
+  let base = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!base || !/^[a-z]/.test(base)) {
+    base = `kriteria_${base || existingIds.size + 1}`;
+  }
+  base = base.slice(0, 45);
+  let candidate = base;
+  let counter = 2;
+  while (existingIds.has(candidate)) {
+    candidate = `${base.slice(0, 40)}_${counter}`;
+    counter++;
+  }
+  return candidate;
+}
+
+const INITIAL_CRITERIA_UI: CriterionUI[] = DEFAULT_AHP_CRITERIA.map((c) =>
+  toCriterionUI(c)
+);
+
+const INITIAL_COMPARISONS = matrixToComparisons(
+  INITIAL_CRITERIA_UI,
+  DEFAULT_AHP_SEED_MATRIX
+);
 
 export default function AHPPage() {
   const [currentUser, setCurrentUser] = useState<UserResponse | null>(null);
 
   // Criteria Management
-  const [criteria, setCriteria] = useState<Criterion[]>(INITIAL_CRITERIA);
+  const [criteria, setCriteria] = useState<CriterionUI[]>(INITIAL_CRITERIA_UI);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newCritName, setNewCritName] = useState("");
+  const [newCritCode, setNewCritCode] = useState("");
+  const [newCritDirection, setNewCritDirection] = useState<"max" | "min">("max");
   const [newCritDesc, setNewCritDesc] = useState("");
 
-  // Dinamis Pairwise Comparisons (Key: "idA-idB")
-  const [comparisons, setComparisons] = useState<Record<string, { preferred: string; intensity: number }>>({
-    "c1-c2": { preferred: "c1", intensity: 3 },
-    "c1-c3": { preferred: "c1", intensity: 5 },
-    "c2-c3": { preferred: "c2", intensity: 2 },
-  });
+  // Dinamis Pairwise Comparisons (Key: "codeA-codeB")
+  const [comparisons, setComparisons] =
+    useState<Record<string, ComparisonEntry>>(INITIAL_COMPARISONS);
 
-  // Bobot per kriteria { [critId]: weight (0..1) }
-  const [criterionWeights, setCriterionWeights] = useState<Record<string, number>>({
-    c1: 0.648,
-    c2: 0.23,
-    c3: 0.122,
-  });
+  // Bobot per kriteria { [code]: weight (0..1) }
+  const [criterionWeights, setCriterionWeights] = useState<Record<string, number>>(
+    INITIAL_CALC.weights_map
+  );
 
   // Hasil Perhitungan Konsistensi
   const [consistencyState, setConsistencyState] = useState<{
@@ -75,45 +179,121 @@ export default function AHPPage() {
     is_consistent: boolean;
     pairwise_matrix: number[][];
   }>({
-    pairwise_matrix: [
-      [1.0, 3.0, 5.0],
-      [1.0 / 3.0, 1.0, 2.0],
-      [1.0 / 5.0, 0.5, 1.0],
-    ],
-    lambda_max: 3.003,
-    ci: 0.0017,
-    ri: 0.58,
-    cr: 0.003,
-    is_consistent: true,
+    pairwise_matrix: INITIAL_CALC.pairwise_matrix,
+    lambda_max: INITIAL_CALC.lambda_max,
+    ci: INITIAL_CALC.ci,
+    ri: INITIAL_CALC.ri,
+    cr: INITIAL_CALC.cr,
+    is_consistent: INITIAL_CALC.is_consistent,
   });
 
+  const [isLoadingInitial, setIsLoadingInitial] = useState(true);
+  const [isBackendConnected, setIsBackendConnected] = useState<boolean | null>(null);
+  const [calcSource, setCalcSource] = useState<"backend" | "local">("local");
   const [isCalculating, setIsCalculating] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
+  const [activatingVersionId, setActivatingVersionId] = useState<number | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
 
   // Active Version & History
   const [versions, setVersions] = useState<AHPVersionResponse[]>([]);
-  const [activeVersionName, setActiveVersionName] = useState<string>("Versi 1");
+  const [activeVersionName, setActiveVersionName] = useState<string>(
+    "Bobot Pakar Awal Jatinangor v1.0"
+  );
+  const [newVersionName, setNewVersionName] = useState<string>("");
 
-  // Load versions
-  async function loadVersions() {
+  const canManageAHP =
+    currentUser?.role === "PENILAI" || currentUser?.role === "ADMIN";
+
+  const applyVersionToEditor = useCallback((version: AHPVersionResponse) => {
+    const versionCriteria =
+      version.criteria && version.criteria.length > 0
+        ? [...version.criteria]
+            .sort((a, b) => a.display_order - b.display_order)
+            .map((c) => toCriterionUI(c))
+        : DEFAULT_AHP_CRITERIA.map((c) => toCriterionUI(c));
+
+    const matrix =
+      version.pairwise_matrix && version.pairwise_matrix.length === versionCriteria.length
+        ? version.pairwise_matrix
+        : DEFAULT_AHP_SEED_MATRIX;
+
+    const nextWeights: Record<string, number> = {};
+    if (version.criteria && version.criteria.length === versionCriteria.length) {
+      version.criteria.forEach((c) => {
+        nextWeights[c.code] = Number(c.weight);
+      });
+    } else if (version.weights_map && Object.keys(version.weights_map).length > 0) {
+      Object.entries(version.weights_map).forEach(([k, v]) => {
+        nextWeights[k] = Number(v);
+      });
+    } else {
+      nextWeights["broken_lights"] = version.w_light_damage;
+      nextWeights["dawn_crime_count"] = version.w_dawn_crime;
+      nextWeights["boarding_house_count"] = version.w_boarding_density;
+    }
+
+    setCriteria(versionCriteria);
+    setComparisons(matrixToComparisons(versionCriteria, matrix));
+    setCriterionWeights(nextWeights);
+    setConsistencyState({
+      pairwise_matrix: matrix,
+      lambda_max: version.lambda_max,
+      ci: version.ci,
+      ri: version.ri,
+      cr: version.cr,
+      is_consistent: version.is_consistent,
+    });
+  }, []);
+
+  const loadAHPFromBackend = useCallback(async () => {
+    setIsLoadingInitial(true);
     try {
-      const data = await fetchAHPVersions();
-      setVersions(data);
-      const active = data.find((v) => v.is_active);
-      if (active) {
-        setActiveVersionName(active.version_name);
+      const { versions: fetchedVersions, activeCriteria, fromBackend } =
+        await fetchAHPBootstrap();
+
+      setIsBackendConnected(fromBackend);
+      setVersions(fetchedVersions);
+      setCalcSource(fromBackend ? "backend" : "local");
+
+      const activeVersion =
+        fetchedVersions.find((v) => v.is_active) || fetchedVersions[0];
+
+      if (activeVersion) {
+        setActiveVersionName(activeVersion.version_name);
+        applyVersionToEditor(activeVersion);
+        setNewVersionName(`Versi ${fetchedVersions.length + 1}`);
+      } else if (activeCriteria?.criteria?.length > 0) {
+        const critUI = [...activeCriteria.criteria]
+          .sort((a, b) => a.display_order - b.display_order)
+          .map((c) => toCriterionUI(c));
+        const weightsMap: Record<string, number> = {};
+        activeCriteria.criteria.forEach((c) => {
+          weightsMap[c.code] = Number(c.weight);
+        });
+        setActiveVersionName(activeCriteria.version_name);
+        setCriteria(critUI);
+        setCriterionWeights(weightsMap);
+        setComparisons(matrixToComparisons(critUI, DEFAULT_AHP_SEED_MATRIX));
+        setConsistencyState((prev) => ({
+          ...prev,
+          cr: activeCriteria.cr,
+          is_consistent: activeCriteria.is_consistent,
+        }));
+        setNewVersionName("Versi 1");
       }
-    } catch {}
-  }
+    } finally {
+      setIsLoadingInitial(false);
+    }
+  }, [applyVersionToEditor]);
 
   useEffect(() => {
     setCurrentUser(getClientUser());
-    loadVersions();
-  }, []);
+    loadAHPFromBackend();
+  }, [loadAHPFromBackend]);
 
-  // Buat daftar semua pasangan kriteria unik C(n, 2)
+  // Daftar semua pasangan kriteria unik C(n, 2)
   const criteriaPairs: CriteriaPair[] = useMemo(() => {
     const pairs: CriteriaPair[] = [];
     for (let i = 0; i < criteria.length; i++) {
@@ -128,158 +308,177 @@ export default function AHPPage() {
     return pairs;
   }, [criteria]);
 
+  // Recalculate instantly using exact backend-matching local math whenever comparisons/criteria change
+  function recalculateImmediate(
+    nextCriteria: CriterionUI[],
+    nextComparisons: Record<string, ComparisonEntry>
+  ) {
+    const matrix = buildPairwiseMatrix(nextCriteria, nextComparisons);
+    const critInputs: AHPCriterionInput[] = nextCriteria.map((c) => ({
+      code: c.id,
+      label: c.name,
+      direction: c.direction,
+    }));
+    const res = calculateAHPLocal(matrix, critInputs);
+    setCriterionWeights(res.weights_map);
+    setConsistencyState({
+      pairwise_matrix: res.pairwise_matrix,
+      lambda_max: res.lambda_max,
+      ci: res.ci,
+      ri: res.ri,
+      cr: res.cr,
+      is_consistent: res.is_consistent,
+    });
+    setCalcSource("local");
+  }
+
+  // Tombol "Hitung bobot" -> panggil backend POST /ahp/calculate-preview (fallback lokal identik jika offline/read-only)
+  async function handleCalculateFromBackend() {
+    setIsCalculating(true);
+    setActionErrorMsg(null);
+    try {
+      const matrix = buildPairwiseMatrix(criteria, comparisons);
+      const critInputs: AHPCriterionInput[] = criteria.map((c) => ({
+        code: c.id,
+        label: c.name,
+        direction: c.direction,
+      }));
+      const res = await calculateAHPPreview(matrix, critInputs);
+      setCriterionWeights(res.weights_map);
+      setConsistencyState({
+        pairwise_matrix: res.pairwise_matrix,
+        lambda_max: res.lambda_max,
+        ci: res.ci,
+        ri: res.ri,
+        cr: res.cr,
+        is_consistent: res.is_consistent,
+      });
+      setCalcSource(res.source === "backend" ? "backend" : "local");
+    } catch (err: any) {
+      setActionErrorMsg(err?.message || "Gagal menghitung bobot AHP.");
+    } finally {
+      setIsCalculating(false);
+    }
+  }
+
   function handleAddCriterion(e: React.FormEvent) {
     e.preventDefault();
     if (!newCritName.trim()) return;
-    const newId = `c${criteria.length + 1}`;
-    const newCrit: Criterion = {
-      id: newId,
-      name: newCritName.trim(),
-      description: newCritDesc.trim() || "Kriteria penilaian prioritas baru",
-    };
-
-    // Tambah default comparison untuk kriteria baru dengan kriteria lama
-    setComparisons((prev) => {
-      const nextComp = { ...prev };
-      criteria.forEach((c) => {
-        nextComp[`${c.id}-${newId}`] = { preferred: c.id, intensity: 2 };
-      });
-      return nextComp;
-    });
-
-    setCriteria((prev) => [...prev, newCrit]);
-    setActionSuccessMsg(`Kriteria "${newCritName.trim()}" berhasil ditambahkan dan dimasukkan ke perbandingan.`);
-    setNewCritName("");
-    setNewCritDesc("");
-    setShowAddModal(false);
-    setTimeout(() => setActionSuccessMsg(null), 4000);
-  }
-
-  // Konversi pilihan UI ke nilai rasio Saaty
-  function getRatio(preferred: string, intensity: number, item1Id: string): number {
-    if (preferred === "equal") return 1.0;
-    if (preferred === item1Id) return intensity;
-    return 1.0 / intensity;
-  }
-
-  // Hitung Bobot Realtime AHP untuk N Kriteria
-  function calculateLocalAHP(
-    critList: Criterion[],
-    compMap: Record<string, { preferred: string; intensity: number }>
-  ) {
-    const n = critList.length;
-    if (n === 0) return;
-
-    // Susun matriks nxn
-    const matrix: number[][] = Array.from({ length: n }, () =>
-      Array.from({ length: n }, () => 1.0)
-    );
-
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const idA = critList[i].id;
-        const idB = critList[j].id;
-        const key = `${idA}-${idB}`;
-        const comp = compMap[key] || { preferred: idA, intensity: 1 };
-        const val = getRatio(comp.preferred, comp.intensity, idA);
-        matrix[i][j] = val;
-        matrix[j][i] = 1.0 / val;
-      }
+    if (criteria.length >= 15) {
+      setActionErrorMsg("Maksimal 15 kriteria didukung oleh sistem AHP.");
+      return;
     }
 
-    // 1. Column sums
-    const colSums = Array.from({ length: n }, (_, c) =>
-      matrix.reduce((sum, row) => sum + row[c], 0)
+    const existingIds = new Set(criteria.map((c) => c.id));
+    const sanitizedManualCode = newCritCode
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_");
+    const newId =
+      sanitizedManualCode &&
+      /^[a-z][a-z0-9_]*$/.test(sanitizedManualCode) &&
+      !existingIds.has(sanitizedManualCode)
+        ? sanitizedManualCode
+        : slugifyCriterionCode(newCritName, existingIds);
+
+    const newCrit = toCriterionUI(
+      {
+        code: newId,
+        label: newCritName.trim(),
+        direction: newCritDirection,
+      },
+      newCritDesc.trim() || undefined
     );
 
-    // 2. Normalization & Row averages (Weights)
-    const weights = matrix.map((row) =>
-      row.reduce((sum, val, c) => sum + val / colSums[c], 0) / n
-    );
-
-    // Map weights to criteria IDs
-    const newWeightsMap: Record<string, number> = {};
-    critList.forEach((c, idx) => {
-      newWeightsMap[c.id] = Number(weights[idx].toFixed(4));
+    const nextCriteria = [...criteria, newCrit];
+    const nextComparisons: Record<string, ComparisonEntry> = { ...comparisons };
+    criteria.forEach((c) => {
+      nextComparisons[`${c.id}-${newId}`] = { preferred: "equal", intensity: 1 };
     });
 
-    // 3. Consistency calculation
-    const Aw = matrix.map((row) =>
-      row.reduce((sum, val, c) => sum + val * weights[c], 0)
-    );
-    const lambda_max =
-      weights.reduce((sum, w, r) => sum + (w > 0 ? Aw[r] / w : 0), 0) / n;
-    const ci = n > 1 ? (lambda_max - n) / (n - 1) : 0.0;
-    const ri = RI_TABLE[n] || 1.49;
-    const cr = ri > 0 ? ci / ri : 0.0;
-    const is_consistent = cr <= 0.1;
+    setCriteria(nextCriteria);
+    setComparisons(nextComparisons);
+    recalculateImmediate(nextCriteria, nextComparisons);
 
-    setCriterionWeights(newWeightsMap);
-    setConsistencyState({
-      pairwise_matrix: matrix,
-      lambda_max: Number(lambda_max.toFixed(4)),
-      ci: Number(ci.toFixed(4)),
-      ri,
-      cr: Number(cr.toFixed(4)),
-      is_consistent,
-    });
+    setActionSuccessMsg(
+      `Kriteria "${newCrit.name}" (${newId}) ditambahkan. Sesuaikan perbandingan lalu aktifkan bobot untuk menyimpan ke backend.`
+    );
+    setNewCritName("");
+    setNewCritCode("");
+    setNewCritDirection("max");
+    setNewCritDesc("");
+    setShowAddModal(false);
+    setTimeout(() => setActionSuccessMsg(null), 5000);
   }
 
-  // Jalankan kalkulasi setiap ada perubahan pada perbandingan atau kriteria
-  useEffect(() => {
-    calculateLocalAHP(criteria, comparisons);
-  }, [criteria, comparisons]);
+  function handleRemoveCustomCriterion(critId: string) {
+    if (criteria.length <= 2) {
+      setActionErrorMsg("Minimal harus terdapat 2 kriteria untuk perbandingan AHP.");
+      return;
+    }
+    const nextCriteria = criteria.filter((c) => c.id !== critId);
+    const nextComparisons: Record<string, ComparisonEntry> = {};
+    for (let i = 0; i < nextCriteria.length; i++) {
+      for (let j = i + 1; j < nextCriteria.length; j++) {
+        const key = `${nextCriteria[i].id}-${nextCriteria[j].id}`;
+        nextComparisons[key] = comparisons[key] || { preferred: "equal", intensity: 1 };
+      }
+    }
+    setCriteria(nextCriteria);
+    setComparisons(nextComparisons);
+    recalculateImmediate(nextCriteria, nextComparisons);
+  }
 
   function handleComparisonChange(
     key: string,
     field: "preferred" | "intensity",
     val: string | number
   ) {
-    setComparisons((prev) => {
-      const current = prev[key] || { preferred: "equal", intensity: 1 };
-      return {
-        ...prev,
-        [key]: {
-          ...current,
-          [field]: val,
-        },
-      };
-    });
+    const current = comparisons[key] || { preferred: "equal", intensity: 1 };
+    const nextComparisons = {
+      ...comparisons,
+      [key]: {
+        ...current,
+        [field]: val,
+      },
+    };
+    setComparisons(nextComparisons);
+    recalculateImmediate(criteria, nextComparisons);
   }
 
   // Toggle Contoh Inkonsisten (AHP Perlu Direvisi)
   function handleToggleInconsistent() {
-    setComparisons((prev) => {
-      const updated = { ...prev };
-      if (criteria.length >= 3) {
-        const id1 = criteria[0].id;
-        const id2 = criteria[1].id;
-        const id3 = criteria[2].id;
-        updated[`${id1}-${id2}`] = { preferred: id1, intensity: 5 };
-        updated[`${id1}-${id3}`] = { preferred: id3, intensity: 5 };
-        updated[`${id2}-${id3}`] = { preferred: id2, intensity: 4 };
-      }
-      return updated;
-    });
+    if (criteria.length < 3) return;
+    const id1 = criteria[0].id;
+    const id2 = criteria[1].id;
+    const id3 = criteria[2].id;
+    const nextComparisons: Record<string, ComparisonEntry> = {
+      ...comparisons,
+      [`${id1}-${id2}`]: { preferred: id1, intensity: 5 },
+      [`${id1}-${id3}`]: { preferred: id3, intensity: 5 },
+      [`${id2}-${id3}`]: { preferred: id2, intensity: 4 },
+    };
+    setComparisons(nextComparisons);
+    recalculateImmediate(criteria, nextComparisons);
   }
 
-  // Reset ke Rekomendasi Konsisten
+  // Reset ke Rekomendasi Konsisten (sesuai seed backend)
   function handleResetConsistent() {
-    setComparisons((prev) => {
-      const updated = { ...prev };
-      if (criteria.length >= 3) {
-        const id1 = criteria[0].id;
-        const id2 = criteria[1].id;
-        const id3 = criteria[2].id;
-        updated[`${id1}-${id2}`] = { preferred: id1, intensity: 3 };
-        updated[`${id1}-${id3}`] = { preferred: id1, intensity: 5 };
-        updated[`${id2}-${id3}`] = { preferred: id2, intensity: 2 };
-      }
-      return updated;
-    });
+    if (criteria.length < 3) return;
+    const id1 = criteria[0].id;
+    const id2 = criteria[1].id;
+    const id3 = criteria[2].id;
+    const nextComparisons: Record<string, ComparisonEntry> = {
+      ...comparisons,
+      [`${id1}-${id2}`]: { preferred: id2, intensity: 2 },
+      [`${id1}-${id3}`]: { preferred: id1, intensity: 2 },
+      [`${id2}-${id3}`]: { preferred: id2, intensity: 3 },
+    };
+    setComparisons(nextComparisons);
+    recalculateImmediate(criteria, nextComparisons);
   }
 
-  // Handler Tombol "Aktifkan bobot"
+  // Handler Tombol "Aktifkan bobot" -> simpan & aktifkan ke backend (mendukung 1..15 kriteria dinamis)
   async function handleActivateWeight() {
     if (!consistencyState.is_consistent) {
       setActionErrorMsg(
@@ -292,32 +491,57 @@ export default function AHPPage() {
     setActionSuccessMsg(null);
     setActionErrorMsg(null);
 
-    const newVersionName = `Versi ${versions.length + 1}`;
+    const versionLabel =
+      newVersionName.trim() || `Versi ${versions.length + 1}`;
+    const matrix = buildPairwiseMatrix(criteria, comparisons);
+    const critInputs: AHPCriterionInput[] = criteria.map((c) => ({
+      code: c.id,
+      label: c.name,
+      direction: c.direction,
+    }));
+
     try {
-      if (criteria.length === 3) {
-        const created = await createAHPVersion({
-          pairwise_matrix: consistencyState.pairwise_matrix,
-          version_name: newVersionName,
-          activate_immediately: true,
-        });
-        setActiveVersionName(created.version_name);
-        setActionSuccessMsg(`Bobot "${created.version_name}" berhasil diaktifkan!`);
-        await loadVersions();
-      } else {
-        // Multi-criteria (>3) disimulasikan secara lokal
-        setActiveVersionName(newVersionName);
-        setActionSuccessMsg(`Bobot "${newVersionName}" (${criteria.length} kriteria) berhasil diaktifkan!`);
-      }
-    } catch {
-      setActiveVersionName(newVersionName);
-      setActionSuccessMsg(`Bobot "${newVersionName}" berhasil diaktifkan!`);
+      const created = await createAHPVersion({
+        pairwise_matrix: matrix,
+        criteria: critInputs,
+        version_name: versionLabel,
+        activate_immediately: true,
+      });
+      setActiveVersionName(created.version_name);
+      setActionSuccessMsg(
+        `Bobot "${created.version_name}" (${criteria.length} kriteria, CR ${formatCR(created.cr)}) berhasil disimpan & diaktifkan di backend!`
+      );
+      await loadAHPFromBackend();
+    } catch (err: any) {
+      setActionErrorMsg(
+        err?.message ||
+          "Gagal menyimpan & mengaktifkan bobot ke backend. Pastikan backend aktif dan Anda login sebagai Penilai atau Admin."
+      );
     } finally {
       setIsActivating(false);
-      setTimeout(() => setActionSuccessMsg(null), 4000);
     }
   }
 
-  // Format angka desimal dengan koma sesuai format Indonesia di Figma (contoh: 64,8% dan 0,003)
+  async function handleActivateExistingVersion(version: AHPVersionResponse) {
+    setActivatingVersionId(version.id);
+    setActionSuccessMsg(null);
+    setActionErrorMsg(null);
+    try {
+      const activated = await activateAHPVersion(version.id);
+      setActionSuccessMsg(
+        `Versi "${activated.version_name}" berhasil diaktifkan kembali.`
+      );
+      await loadAHPFromBackend();
+    } catch (err: any) {
+      setActionErrorMsg(
+        err?.message || "Gagal mengaktifkan versi bobot AHP dari backend."
+      );
+    } finally {
+      setActivatingVersionId(null);
+    }
+  }
+
+  // Format angka desimal dengan koma sesuai format Indonesia (contoh: 29,7% dan 0,008)
   function formatPercent(val: number): string {
     return (val * 100).toFixed(1).replace(".", ",") + "%";
   }
@@ -326,9 +550,10 @@ export default function AHPPage() {
     return val.toFixed(3).replace(".", ",");
   }
 
+  const coreCodes = new Set(["broken_lights", "dawn_crime_count", "boarding_house_count"]);
+
   return (
     <div className="p-8 bg-[#F7F8F5] min-h-full">
-      {/* Header Halaman Sesuai Desain Figma */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-7">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-zinc-900 leading-tight">
@@ -339,7 +564,7 @@ export default function AHPPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {isPrivilegedRole(currentUser?.role) && (
+          {canManageAHP && (
             <button
               onClick={() => setShowAddModal(true)}
               className="px-4 py-2 rounded-xl bg-[#1a5b3e] hover:bg-[#154932] text-white text-xs font-medium transition flex items-center gap-1.5 shadow-xs cursor-pointer"
@@ -351,7 +576,6 @@ export default function AHPPage() {
         </div>
       </div>
 
-      {/* Alert Notifikasi Sukses / Error */}
       {actionSuccessMsg && (
         <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2 animate-in fade-in">
           <svg className="w-4 h-4 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -370,25 +594,31 @@ export default function AHPPage() {
         </div>
       )}
 
-      {/* Grid Utama 2 Kolom Sesuai Figma */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* KARTU KIRI: FORM PERBANDINGAN BERPASANGAN */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-2xs space-y-6">
-          <div>
-            <h2 className="text-base font-bold text-zinc-900">
-              Perbandingan berpasangan
-            </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Skala Saaty 1–9 · 1 sama penting, 9 mutlak lebih penting.
-            </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">
+                Perbandingan berpasangan
+              </h2>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Skala Saaty 1–9 · 1 sama penting, 9 mutlak lebih penting.
+              </p>
+            </div>
+            {isLoadingInitial && (
+              <span className="text-[11px] text-zinc-400">Memuat dari backend...</span>
+            )}
           </div>
 
           <div className="space-y-4 pt-2">
             {criteriaPairs.map((pair) => {
               const comp = comparisons[pair.key] || {
-                preferred: pair.crit1.id,
+                preferred: "equal",
                 intensity: 1,
               };
+              const standardOptions = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+              const hasCustomIntensity = comp.preferred !== "equal" && !standardOptions.includes(comp.intensity);
+
               return (
                 <div
                   key={pair.key}
@@ -431,12 +661,15 @@ export default function AHPPage() {
                         handleComparisonChange(
                           pair.key,
                           "intensity",
-                          parseInt(e.target.value)
+                          parseFloat(e.target.value)
                         )
                       }
                       className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:ring-1 focus:ring-[#1a5b3e] disabled:bg-zinc-100 disabled:text-zinc-400 cursor-pointer"
                     >
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
+                      {hasCustomIntensity && (
+                        <option value={comp.intensity}>{comp.intensity}</option>
+                      )}
+                      {standardOptions.map((num) => (
                         <option key={num} value={num}>
                           {num}
                         </option>
@@ -448,8 +681,7 @@ export default function AHPPage() {
             })}
           </div>
 
-          {/* Tombol Aksi Bawah Kartu Kiri */}
-          <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-zinc-100 flex flex-wrap items-center justify-end gap-3">
             {consistencyState.is_consistent ? (
               <button
                 type="button"
@@ -470,9 +702,9 @@ export default function AHPPage() {
 
             <button
               type="button"
-              onClick={() => calculateLocalAHP(criteria, comparisons)}
+              onClick={handleCalculateFromBackend}
               disabled={isCalculating}
-              className="px-5 py-2 rounded-xl bg-[#1a5b3e] hover:bg-[#154932] text-white text-xs font-medium transition shadow-xs cursor-pointer flex items-center gap-1.5"
+              className="px-5 py-2 rounded-xl bg-[#1a5b3e] hover:bg-[#154932] text-white text-xs font-medium transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
             >
               {isCalculating ? "Menghitung..." : "Hitung bobot"}
             </button>
@@ -481,17 +713,16 @@ export default function AHPPage() {
 
         {/* KARTU KANAN: BOBOT KRITERIA & KONSISTENSI */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-2xs space-y-6">
-          <div>
-            <h2 className="text-base font-bold text-zinc-900">
-              Bobot kriteria
-            </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Bobot digunakan oleh pemeringkatan TOPSIS ({criteria.length} kriteria).
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">Bobot kriteria</h2>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Bobot digunakan oleh pemeringkatan TOPSIS ({criteria.length} kriteria).
+              </p>
+            </div>
           </div>
 
           <div className="space-y-6">
-            {/* Progress Bars Bobot Dinamis untuk Semua Kriteria */}
             <div className="space-y-4">
               {criteria.map((c, idx) => {
                 const w = criterionWeights[c.id] || 0;
@@ -524,7 +755,8 @@ export default function AHPPage() {
                   <span>Konsisten · CR {formatCR(consistencyState.cr)}</span>
                 </div>
                 <p className="text-[11px] text-zinc-500 pl-5.5">
-                  Batas rasio konsistensi 0,10.
+                  Batas rasio konsistensi 0,10 · λmax{" "}
+                  {consistencyState.lambda_max.toFixed(3).replace(".", ",")}
                 </p>
               </div>
             ) : (
@@ -540,7 +772,9 @@ export default function AHPPage() {
                   Perlu direvisi. Batas rasio konsistensi 0,10.
                 </p>
                 <p className="text-[11px] text-amber-900 bg-amber-100/60 p-2 rounded-lg mt-1">
-                  <strong>Rekomendasi revisi:</strong> Terdapat inkonsistensi transitif antar kriteria. Sesuaikan perbandingan agar kepentingan kriteria berurutan secara logis.
+                  <strong>Rekomendasi revisi:</strong> Terdapat inkonsistensi transitif
+                  antar kriteria. Sesuaikan perbandingan agar kepentingan kriteria
+                  berurutan secara logis.
                 </p>
               </div>
             )}
@@ -554,15 +788,29 @@ export default function AHPPage() {
                 {criteria.map((c, idx) => (
                   <div
                     key={c.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-zinc-50 border border-zinc-100 text-xs"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-zinc-50 border border-zinc-100 text-xs"
                   >
-                    <div>
-                      <span className="font-semibold text-zinc-800">C{idx + 1}: {c.name}</span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-zinc-800 truncate">
+                          C{idx + 1}: {c.name}
+                        </span>
+                        <span className="text-[10px] font-mono text-zinc-400">
+                          ({c.id} · {c.direction})
+                        </span>
+                      </div>
                       <p className="text-[11px] text-zinc-400 mt-0.5">{c.description}</p>
                     </div>
-                    <span className="text-[10px] px-2 py-0.5 bg-zinc-200/60 rounded text-zinc-600 font-medium shrink-0">
-                      Aktif
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[10px] px-2 py-0.5 bg-zinc-200/60 rounded text-zinc-600 font-medium">
+                        Aktif
+                      </span>
+                      {canManageAHP && !coreCodes.has(c.id) && (
+                        <button type="button" onClick={() => handleRemoveCustomCriterion(c.id)} title="Hapus kriteria tambahan" className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-600 hover:bg-red-100 transition cursor-pointer">
+                          Hapus
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -593,8 +841,8 @@ export default function AHPPage() {
         </div>
       </div>
 
-      {/* Modal Tambah Kriteria Baru (Khusus ADMIN & PJU) */}
-      {showAddModal && isPrivilegedRole(currentUser?.role) && (
+      {/* Modal Tambah Kriteria Baru */}
+      {showAddModal && canManageAHP && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-zinc-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between mb-4">
@@ -622,11 +870,25 @@ export default function AHPPage() {
                 <input
                   type="text"
                   required
-                  placeholder="Contoh: Aksesibilitas Ambulans / Damkar"
+                  placeholder="Contoh: Lebar Gang (m)"
                   value={newCritName}
                   onChange={(e) => setNewCritName(e.target.value)}
                   className="w-full px-3.5 py-2 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:ring-1 focus:ring-[#1a5b3e]"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Kode Kriteria</label>
+                  <input type="text" placeholder="otomatis (mis. road_width_m)" value={newCritCode} onChange={(e) => setNewCritCode(e.target.value)} className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:ring-1 focus:ring-[#1a5b3e]"/>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Arah TOPSIS</label>
+                  <select value={newCritDirection} onChange={(e) => setNewCritDirection(e.target.value === "min" ? "min" : "max")} className="w-full px-3 py-2 text-xs rounded-xl border border-zinc-200 bg-white text-zinc-900 focus:outline-none focus:ring-1 focus:ring-[#1a5b3e]">
+                    <option value="max">Benefit (max)</option>
+                    <option value="min">Cost (min)</option>
+                  </select>
+                </div>
               </div>
 
               <div>

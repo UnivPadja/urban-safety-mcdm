@@ -423,12 +423,38 @@ export async function submitObservationForm(
 // -------------------------------------------------------------
 // 3. PEMBOBOTAN AHP & KONSISTENSI
 // -------------------------------------------------------------
+export interface AHPCriterionInput {
+  code: string;
+  label: string;
+  direction: "max" | "min";
+}
+
+export interface AHPCriterionResponse {
+  id?: number | null;
+  code: string;
+  label: string;
+  direction: "max" | "min";
+  weight: number;
+  display_order: number;
+}
+
+export interface ActiveCriteriaResponse {
+  ahp_version_id: number | null;
+  version_name: string;
+  cr: number;
+  is_consistent: boolean;
+  criteria: AHPCriterionResponse[];
+}
+
 export interface AHPCalculateRequest {
   pairwise_matrix: number[][];
+  criteria?: AHPCriterionInput[];
 }
 
 export interface AHPCalculateResponse {
   pairwise_matrix: number[][];
+  criteria: AHPCriterionResponse[];
+  weights_map: Record<string, number>;
   w_light_damage: number;
   w_dawn_crime: number;
   w_boarding_density: number;
@@ -437,12 +463,14 @@ export interface AHPCalculateResponse {
   ri: number;
   cr: number;
   is_consistent: boolean;
+  source?: "backend" | "local";
 }
 
 export interface AHPVersionCreateRequest {
   pairwise_matrix: number[][];
   version_name: string;
   activate_immediately?: boolean;
+  criteria?: AHPCriterionInput[];
 }
 
 export interface AHPVersionResponse {
@@ -450,6 +478,8 @@ export interface AHPVersionResponse {
   version_name: string;
   created_by: number;
   pairwise_matrix: number[][];
+  criteria?: AHPCriterionResponse[];
+  weights_map?: Record<string, number>;
   w_light_damage: number;
   w_dawn_crime: number;
   w_boarding_density: number;
@@ -462,57 +492,196 @@ export interface AHPVersionResponse {
   created_at: string;
 }
 
-export async function calculateAHPPreview(
-  pairwise_matrix: number[][]
-): Promise<AHPCalculateResponse> {
+// Tabel Random Index (RI) Saaty untuk ukuran matriks n = 1..15 (sama persis dengan backend ahp_engine.py)
+export const AHP_RANDOM_INDEX: Record<number, number> = {
+  1: 0.0,
+  2: 0.0,
+  3: 0.58,
+  4: 0.9,
+  5: 1.12,
+  6: 1.24,
+  7: 1.32,
+  8: 1.41,
+  9: 1.45,
+  10: 1.49,
+  11: 1.51,
+  12: 1.48,
+  13: 1.56,
+  14: 1.57,
+  15: 1.59,
+};
+
+export const DEFAULT_AHP_CRITERIA: AHPCriterionInput[] = [
+  { code: "broken_lights", label: "Kerusakan Lampu PJU", direction: "max" },
+  { code: "dawn_crime_count", label: "Curanmor Dini Hari", direction: "max" },
+  { code: "boarding_house_count", label: "Kepadatan Indekos", direction: "max" },
+];
+
+// Matriks seed awal dari backend/app/seed.py
+export const DEFAULT_AHP_SEED_MATRIX: number[][] = [
+  [1.0, 0.5, 2.0],
+  [2.0, 1.0, 3.0],
+  [0.5, 1.0 / 3.0, 1.0],
+];
+
+/**
+ * Perhitungan AHP NxN (1..15 kriteria) identik dengan backend/app/services/ahp_engine.py.
+ */
+export function calculateAHPLocal(
+  pairwise_matrix: number[][],
+  criteria?: AHPCriterionInput[]
+): AHPCalculateResponse {
+  const n = pairwise_matrix.length;
+  const resolvedDefs: AHPCriterionInput[] =
+    criteria && criteria.length === n
+      ? criteria.map((c) => ({
+          code: c.code.trim().toLowerCase(),
+          label: c.label.trim() || c.code,
+          direction: c.direction === "min" ? "min" : "max",
+        }))
+      : n === 3
+      ? DEFAULT_AHP_CRITERIA
+      : Array.from({ length: n }, (_, idx) => ({
+          code: `c${idx + 1}`,
+          label: `Kriteria C${idx + 1}`,
+          direction: "max" as const,
+        }));
+
+  const m = pairwise_matrix.map((row) => row.map((v) => Number(v)));
+  const colSums = Array.from({ length: n }, (_, c) =>
+    m.reduce((acc, row) => acc + row[c], 0)
+  );
+  const normM = m.map((row) => row.map((val, c) => val / colSums[c]));
+  const weights = normM.map(
+    (row) => row.reduce((acc, v) => acc + v, 0) / n
+  );
+
+  let lambda_max = n;
+  let ci = 0.0;
+  let ri = 0.0;
+  let cr = 0.0;
+  let is_consistent = true;
+
+  if (n > 2) {
+    const Aw = m.map((row) =>
+      row.reduce((acc, val, c) => acc + val * weights[c], 0)
+    );
+    lambda_max =
+      Aw.reduce((acc, val, r) => acc + (weights[r] > 0 ? val / weights[r] : 0), 0) /
+      n;
+    ci = (lambda_max - n) / (n - 1);
+    if (ci >= -1e-12 && ci < 0) {
+      ci = 0.0;
+    }
+    ri = AHP_RANDOM_INDEX[n] ?? 1.59;
+    cr = ri > 0 ? ci / ri : 0.0;
+    is_consistent = cr <= 0.1;
+  }
+
+  const weights_map: Record<string, number> = {};
+  const criteriaOut: AHPCriterionResponse[] = resolvedDefs.map((cdef, idx) => {
+    const w = Number(weights[idx]);
+    weights_map[cdef.code] = w;
+    return {
+      id: null,
+      code: cdef.code,
+      label: cdef.label,
+      direction: cdef.direction,
+      weight: w,
+      display_order: idx,
+    };
+  });
+
+  return {
+    pairwise_matrix: m,
+    criteria: criteriaOut,
+    weights_map,
+    w_light_damage: Number(weights_map["broken_lights"] ?? 0.0),
+    w_dawn_crime: Number(weights_map["dawn_crime_count"] ?? 0.0),
+    w_boarding_density: Number(weights_map["boarding_house_count"] ?? 0.0),
+    lambda_max,
+    ci,
+    ri,
+    cr,
+    is_consistent,
+    source: "local",
+  };
+}
+
+const SEED_AHP_CALC = calculateAHPLocal(
+  DEFAULT_AHP_SEED_MATRIX,
+  DEFAULT_AHP_CRITERIA
+);
+
+export const DEFAULT_AHP_VERSIONS: AHPVersionResponse[] = [
+  {
+    id: 1,
+    version_name: "Bobot Pakar Awal Jatinangor v1.0",
+    created_by: 3,
+    pairwise_matrix: SEED_AHP_CALC.pairwise_matrix,
+    criteria: SEED_AHP_CALC.criteria,
+    weights_map: SEED_AHP_CALC.weights_map,
+    w_light_damage: SEED_AHP_CALC.w_light_damage,
+    w_dawn_crime: SEED_AHP_CALC.w_dawn_crime,
+    w_boarding_density: SEED_AHP_CALC.w_boarding_density,
+    lambda_max: SEED_AHP_CALC.lambda_max,
+    ci: SEED_AHP_CALC.ci,
+    ri: SEED_AHP_CALC.ri,
+    cr: SEED_AHP_CALC.cr,
+    is_consistent: SEED_AHP_CALC.is_consistent,
+    is_active: true,
+    created_at: "2026-11-13T18:30:00Z",
+  },
+];
+
+export async function fetchActiveAHPCriteria(): Promise<ActiveCriteriaResponse> {
   try {
-    const res = await fetch(`${BACKEND_API_URL}/ahp/calculate-preview`, {
-      method: "POST",
+    const res = await fetch(`${BACKEND_API_URL}/ahp/criteria`, {
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ pairwise_matrix }),
     });
     if (res.ok) {
       return await res.json();
     }
   } catch {}
 
-  // Fallback perhitungan AHP lokal (NumPy simulation)
-  const [a12, a13] = [pairwise_matrix[0][1], pairwise_matrix[0][2]];
-  const a23 = pairwise_matrix[1][2];
-  const m = [
-    [1.0, a12, a13],
-    [1.0 / a12, 1.0, a23],
-    [1.0 / a13, 1.0 / a23, 1.0],
-  ];
-  const colSums = [0, 1, 2].map(
-    (c) => m[0][c] + m[1][c] + m[2][c]
-  );
-  const normM = m.map((row) => row.map((val, c) => val / colSums[c]));
-  const w = normM.map(
-    (row) => row.reduce((acc, v) => acc + v, 0) / 3
-  );
-
-  const Aw = [0, 1, 2].map(
-    (r) => m[r][0] * w[0] + m[r][1] * w[1] + m[r][2] * w[2]
-  );
-  const lambda_max =
-    (Aw[0] / w[0] + Aw[1] / w[1] + Aw[2] / w[2]) / 3;
-  const ci = (lambda_max - 3) / (3 - 1);
-  const ri = 0.58; // RI untuk n=3
-  const cr = ci / ri;
-  const is_consistent = cr <= 0.1;
-
   return {
-    pairwise_matrix: m,
-    w_light_damage: Number(w[0].toFixed(4)),
-    w_dawn_crime: Number(w[1].toFixed(4)),
-    w_boarding_density: Number(w[2].toFixed(4)),
-    lambda_max: Number(lambda_max.toFixed(4)),
-    ci: Number(ci.toFixed(4)),
-    ri,
-    cr: Number(cr.toFixed(4)),
-    is_consistent,
+    ahp_version_id: DEFAULT_AHP_VERSIONS[0].id,
+    version_name: DEFAULT_AHP_VERSIONS[0].version_name,
+    cr: DEFAULT_AHP_VERSIONS[0].cr,
+    is_consistent: DEFAULT_AHP_VERSIONS[0].is_consistent,
+    criteria: SEED_AHP_CALC.criteria,
   };
+}
+
+export async function calculateAHPPreview(
+  pairwise_matrix: number[][],
+  criteria?: AHPCriterionInput[]
+): Promise<AHPCalculateResponse> {
+  try {
+    const body: AHPCalculateRequest = { pairwise_matrix };
+    if (criteria && criteria.length > 0) {
+      body.criteria = criteria;
+    }
+    const res = await fetch(`${BACKEND_API_URL}/ahp/calculate-preview`, {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      const data: AHPCalculateResponse = await res.json();
+      return { ...data, source: "backend" };
+    }
+    if (res.status === 422) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Matriks perbandingan AHP tidak valid.");
+    }
+  } catch (err: any) {
+    if (err instanceof Error && err.message.includes("tidak valid")) {
+      throw err;
+    }
+  }
+
+  return calculateAHPLocal(pairwise_matrix, criteria);
 }
 
 export async function fetchAHPVersions(): Promise<AHPVersionResponse[]> {
@@ -525,49 +694,42 @@ export async function fetchAHPVersions(): Promise<AHPVersionResponse[]> {
     }
   } catch {}
 
-  // Fallback mock AHP versions
-  return [
-    {
-      id: 1,
-      version_name: "Bobot Standar Pakar DSS 2026",
-      created_by: 3,
-      pairwise_matrix: [
-        [1.0, 2.0, 4.0],
-        [0.5, 1.0, 3.0],
-        [0.25, 0.3333, 1.0],
-      ],
-      w_light_damage: 0.5571,
-      w_dawn_crime: 0.3202,
-      w_boarding_density: 0.1226,
-      lambda_max: 3.0183,
-      ci: 0.0091,
-      ri: 0.58,
-      cr: 0.0157,
-      is_consistent: true,
-      is_active: true,
-      created_at: "2026-11-13T18:30:00Z",
+  return DEFAULT_AHP_VERSIONS;
+}
+
+export async function fetchAHPBootstrap(): Promise<{
+  versions: AHPVersionResponse[];
+  activeCriteria: ActiveCriteriaResponse;
+  fromBackend: boolean;
+}> {
+  try {
+    const [versionsRes, criteriaRes] = await Promise.all([
+      fetch(`${BACKEND_API_URL}/ahp/versions`, {
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      }),
+      fetch(`${BACKEND_API_URL}/ahp/criteria`, {
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      }),
+    ]);
+
+    if (versionsRes.ok && criteriaRes.ok) {
+      const versions: AHPVersionResponse[] = await versionsRes.json();
+      const activeCriteria: ActiveCriteriaResponse = await criteriaRes.json();
+      return { versions, activeCriteria, fromBackend: true };
+    }
+  } catch {}
+
+  return {
+    versions: DEFAULT_AHP_VERSIONS,
+    activeCriteria: {
+      ahp_version_id: DEFAULT_AHP_VERSIONS[0].id,
+      version_name: DEFAULT_AHP_VERSIONS[0].version_name,
+      cr: DEFAULT_AHP_VERSIONS[0].cr,
+      is_consistent: DEFAULT_AHP_VERSIONS[0].is_consistent,
+      criteria: SEED_AHP_CALC.criteria,
     },
-    {
-      id: 2,
-      version_name: "Prioritas Mitigasi Kriminalitas Khusus",
-      created_by: 3,
-      pairwise_matrix: [
-        [1.0, 0.5, 3.0],
-        [2.0, 1.0, 4.0],
-        [0.3333, 0.25, 1.0],
-      ],
-      w_light_damage: 0.3196,
-      w_dawn_crime: 0.5584,
-      w_boarding_density: 0.122,
-      lambda_max: 3.0175,
-      ci: 0.0088,
-      ri: 0.58,
-      cr: 0.0151,
-      is_consistent: true,
-      is_active: false,
-      created_at: "2026-11-10T10:00:00Z",
-    },
-  ];
+    fromBackend: false,
+  };
 }
 
 export async function createAHPVersion(
@@ -626,6 +788,8 @@ export interface CycleRankingItemResponse {
   weighted_c1: number | null;
   weighted_c2: number | null;
   weighted_c3: number | null;
+  normalized_values?: Record<string, number> | null;
+  weighted_values?: Record<string, number> | null;
   d_plus: number | null;
   d_minus: number | null;
   preference_score: number | null;
@@ -643,6 +807,14 @@ export interface TOPSISCycleDetailResponse {
     w_light_damage?: number;
     w_dawn_crime?: number;
     w_boarding_density?: number;
+    weights_map?: Record<string, number>;
+    criteria?: Array<{
+      code: string;
+      label: string;
+      direction: "max" | "min";
+      weight: number;
+    }>;
+    cr?: number;
     version_name?: string;
   };
   status: "RANKED" | "WORKLIST_FINALIZED";
@@ -669,6 +841,17 @@ export async function runTOPSISCycle(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || "Gagal menjalankan siklus pemeringkatan TOPSIS.");
+  }
+  return await res.json();
+}
+
+export async function getLatestTOPSISCycle(): Promise<TOPSISCycleDetailResponse> {
+  const res = await fetch(`${BACKEND_API_URL}/topsis/cycles/latest`, {
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Gagal mengambil siklus TOPSIS terbaru.");
   }
   return await res.json();
 }

@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
   runTOPSISCycle,
-  getTOPSISCycleDetail,
+  getLatestTOPSISCycle,
   TOPSISCycleDetailResponse,
   CycleRankingItemResponse,
   CorridorType,
@@ -272,12 +272,13 @@ export default function PemeringkatanPage() {
   const [cycleNameInput, setCycleNameInput] = useState("Siklus Evaluasi Q4 2026");
   const [isExecuting, setIsExecuting] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
+  const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
 
   // Load latest cycle
   async function loadLatestCycle() {
     setIsLoading(true);
     try {
-      const data = await getTOPSISCycleDetail(1);
+      const data = await getLatestTOPSISCycle();
       setCycleDetail(data);
     } catch {
       // Keep mock data if backend not reachable
@@ -309,25 +310,17 @@ export default function PemeringkatanPage() {
     e.preventDefault();
     setIsExecuting(true);
     setActionSuccessMsg(null);
+    setActionErrorMsg(null);
     try {
       const result = await runTOPSISCycle({
         cycle_name: cycleNameInput,
-        criteria_directions: ["max", "max", "max"],
       });
       setCycleDetail(result);
-      setActionSuccessMsg(`Siklus "${cycleNameInput}" berhasil dijalankan!`);
+      setActionSuccessMsg(`Siklus "${result.cycle_name}" berhasil dijalankan!`);
       setShowNewCycleModal(false);
     } catch (err: any) {
-      // Local simulation
-      const simulated: TOPSISCycleDetailResponse = {
-        ...MOCK_CYCLE_DETAIL,
-        cycle_id: Date.now(),
-        cycle_name: cycleNameInput,
-        created_at: new Date().toISOString(),
-      };
-      setCycleDetail(simulated);
-      setActionSuccessMsg(
-        `Siklus "${cycleNameInput}" berhasil dieksekusi (simulasi TOPSIS)!`
+      setActionErrorMsg(
+        err?.message || "Gagal menjalankan siklus pemeringkatan TOPSIS."
       );
       setShowNewCycleModal(false);
     } finally {
@@ -373,13 +366,22 @@ export default function PemeringkatanPage() {
         </div>
       </div>
 
-      {/* Success Notification */}
+      {/* Success / Error Notification */}
       {actionSuccessMsg && (
         <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2 animate-in fade-in">
           <svg className="w-4 h-4 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
           </svg>
           <span>{actionSuccessMsg}</span>
+        </div>
+      )}
+
+      {actionErrorMsg && (
+        <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2 animate-in fade-in">
+          <svg className="w-4 h-4 text-red-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>{actionErrorMsg}</span>
         </div>
       )}
 
@@ -416,26 +418,42 @@ export default function PemeringkatanPage() {
           </div>
         </div>
 
-        {/* 3 Kriteria Bobot Snapshot */}
+        {/* Kriteria Bobot Snapshot */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-4 text-xs">
-          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
-            <span className="text-[11px] text-zinc-400 block mb-0.5">Bobot Kerusakan Lampu (C1)</span>
-            <span className="text-sm font-bold text-zinc-900 font-mono">
-              {((cycleDetail.weights_snapshot?.w_light_damage || 0.5571) * 100).toFixed(1)}%
-            </span>
-          </div>
-          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
-            <span className="text-[11px] text-zinc-400 block mb-0.5">Bobot Curanmor Dini Hari (C2)</span>
-            <span className="text-sm font-bold text-zinc-900 font-mono">
-              {((cycleDetail.weights_snapshot?.w_dawn_crime || 0.3202) * 100).toFixed(1)}%
-            </span>
-          </div>
-          <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
-            <span className="text-[11px] text-zinc-400 block mb-0.5">Bobot Kepadatan Kos (C3)</span>
-            <span className="text-sm font-bold text-zinc-900 font-mono">
-              {((cycleDetail.weights_snapshot?.w_boarding_density || 0.1226) * 100).toFixed(1)}%
-            </span>
-          </div>
+          {cycleDetail.weights_snapshot?.criteria &&
+          cycleDetail.weights_snapshot.criteria.length > 0 ? (
+            cycleDetail.weights_snapshot.criteria.map((c, idx) => (
+              <div key={c.code} className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
+                <span className="text-[11px] text-zinc-400 block mb-0.5">
+                  Bobot {c.label} (C{idx + 1})
+                </span>
+                <span className="text-sm font-bold text-zinc-900 font-mono">
+                  {(c.weight * 100).toFixed(1)}%
+                </span>
+              </div>
+            ))
+          ) : (
+            <>
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
+                <span className="text-[11px] text-zinc-400 block mb-0.5">Bobot Kerusakan Lampu (C1)</span>
+                <span className="text-sm font-bold text-zinc-900 font-mono">
+                  {((cycleDetail.weights_snapshot?.w_light_damage || 0.5571) * 100).toFixed(1)}%
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
+                <span className="text-[11px] text-zinc-400 block mb-0.5">Bobot Curanmor Dini Hari (C2)</span>
+                <span className="text-sm font-bold text-zinc-900 font-mono">
+                  {((cycleDetail.weights_snapshot?.w_dawn_crime || 0.3202) * 100).toFixed(1)}%
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-100">
+                <span className="text-[11px] text-zinc-400 block mb-0.5">Bobot Kepadatan Kos (C3)</span>
+                <span className="text-sm font-bold text-zinc-900 font-mono">
+                  {((cycleDetail.weights_snapshot?.w_boarding_density || 0.1226) * 100).toFixed(1)}%
+                </span>
+              </div>
+            </>
+          )}
           <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100">
             <span className="text-[11px] text-emerald-700 block mb-0.5">Total Segmen Teruji</span>
             <span className="text-sm font-bold text-emerald-900">

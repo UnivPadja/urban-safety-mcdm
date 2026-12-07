@@ -16,6 +16,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     """Autentikasi pengguna memakai username atau email dan terbitkan token JWT."""
+    # Izinkan login memakai field email langsung atau username/email melalui field username.
     if payload.email is not None:
         identifier = str(payload.email).strip().lower()
         stmt = select(User).where(User.email == identifier)
@@ -25,6 +26,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
             or_(User.username == identifier, User.email == identifier.lower())
         )
     user = db.scalar(stmt)
+    # Gunakan pesan error seragam agar penyerang tidak bisa menebak akun mana yang terdaftar.
     if user is None or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

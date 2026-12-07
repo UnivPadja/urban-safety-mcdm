@@ -40,6 +40,7 @@ from app.services.topsis_engine import (
 router = APIRouter(prefix="/map", tags=["Priority Map"])
 
 
+# Ambil siklus sesuai cycle_id, atau siklus terbaru jika cycle_id tidak diberikan.
 def _resolve_cycle(db: Session, cycle_id: int | None) -> EvaluationCycle | None:
     if cycle_id is not None:
         cycle = db.scalar(
@@ -152,7 +153,7 @@ def _compute_live_ranking_from_supabase(
             required_criteria_codes=criteria_codes,
         )
         eligibility_map[seg.id] = (is_eligible, reason)
-        if is_eligible and obs is not None and obs.dawn_crime_count is not None:
+        if is_eligible and obs is not None:
             obs_map = build_observation_criteria_map(obs)
             numeric_criteria = {
                 code: float(obs_map[code])
@@ -164,7 +165,7 @@ def _compute_live_ranking_from_supabase(
                     segment_id=seg.id,
                     segment_code=seg.segment_code,
                     broken_lights=obs.broken_lights,
-                    dawn_crime_count=obs.dawn_crime_count,
+                    dawn_crime_count=obs.dawn_crime_count if obs.dawn_crime_count is not None else 0,
                     boarding_house_count=obs.boarding_house_count,
                     criteria_values=numeric_criteria,
                 )
@@ -184,6 +185,7 @@ def _compute_live_ranking_from_supabase(
     return segments, ranked_map, eligibility_map, weights_dict, criteria_defs
 
 
+# Saat geometry_mode="pin", ganti garis/poligon dengan titik GeoJSON Point agar langsung bisa dirender sebagai marker.
 def _feature_geometry(
     seg: AlleySegment,
     geometry_mode: Literal["segment", "pin"],
@@ -214,6 +216,7 @@ def get_priority_map_layer(
     """Kembalikan GeoJSON FeatureCollection segmen gang terurut peringkat beserta koordinat pin_point."""
     cycle = _resolve_cycle(db, cycle_id)
 
+    # Mode live (tanpa cycle_id): hitung ulang TOPSIS langsung dari data observasi terbaru di database.
     if cycle_id is None:
         segments, ranked_map, eligibility_map, _, _ = _compute_live_ranking_from_supabase(
             db
@@ -297,6 +300,7 @@ def get_priority_map_layer(
             features=features,
         )
 
+    # Mode historis (dengan cycle_id): bangun layer peta dari snapshot dan skor yang tersimpan pada siklus tersebut.
     assert cycle is not None
     results = cycle.ranking_results
     if corridor is not None:
@@ -412,6 +416,7 @@ def get_map_segment_detail(
                 ranking_row = r
                 break
 
+    # Jika segmen tercatat pada siklus terpilih, tampilkan rincian skor historis dari snapshot siklus tersebut.
     if cycle is not None and ranking_row is not None:
         snap = ranking_row.snapshot_data or {}
         ws = cycle.weights_snapshot or {}

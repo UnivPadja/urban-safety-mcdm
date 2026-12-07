@@ -153,6 +153,7 @@ def export_cycle_worklist_csv(
             detail=f"Siklus evaluasi dengan ID {cycle_id} tidak ditemukan.",
         )
 
+    # Ekspor hanya tersedia setelah siklus memiliki keputusan daftar kerja yang difinalisasi.
     decision = cycle.worklist_decision
     if decision is None:
         raise HTTPException(
@@ -189,6 +190,7 @@ def export_cycle_worklist_csv(
         ]
     )
 
+    # Tulis baris CSV mengikuti urutan kerja final beserta penanda USULAN_SISTEM atau PILIHAN_OVERRIDE.
     for order_idx, seg_id in enumerate(decision.final_selected_segment_ids, start=1):
         row = results_by_seg.get(seg_id)
         if row is None:

@@ -37,6 +37,7 @@ from app.services.topsis_engine import (
 router = APIRouter(prefix="/topsis", tags=["TOPSIS Ranking"])
 
 
+# Konversi baris hasil siklus ke skema respons, dengan fallback peta nilai 3 kriteria untuk data siklus lama.
 def _build_ranking_item(res: CycleRankingResult) -> CycleRankingItemResponse:
     norm_vals = res.normalized_values
     if norm_vals is None and res.is_eligible:
@@ -140,6 +141,7 @@ def run_topsis_cycle(
     criteria_codes = [c["code"] for c in criteria_defs]
     weights = [float(c["weight"]) for c in criteria_defs]
 
+    # Gunakan arah kriteria dari versi AHP aktif kecuali payload mengirim override criteria_directions.
     if payload.criteria_directions is not None:
         if len(payload.criteria_directions) != len(criteria_defs):
             raise HTTPException(
@@ -177,6 +179,7 @@ def run_topsis_cycle(
     snapshots_by_segment: dict[int, dict] = {}
     ineligible_records: list[tuple[AlleySegment, str]] = []
 
+    # Evaluasi kelayakan tiap segmen dan simpan snapshot observasi saat siklus dieksekusi untuk jejak audit.
     for seg in segments:
         obs = seg.observation
         is_eligible, reason = evaluate_segment_eligibility(
@@ -201,7 +204,7 @@ def run_topsis_cycle(
             obs_criteria_map = {}
             snapshots_by_segment[seg.id] = {}
 
-        if is_eligible and obs is not None and obs.dawn_crime_count is not None:
+        if is_eligible and obs is not None:
             numeric_criteria = {
                 code: float(obs_criteria_map[code])
                 for code in criteria_codes
@@ -212,7 +215,7 @@ def run_topsis_cycle(
                     segment_id=seg.id,
                     segment_code=seg.segment_code,
                     broken_lights=obs.broken_lights,
-                    dawn_crime_count=obs.dawn_crime_count,
+                    dawn_crime_count=obs.dawn_crime_count if obs.dawn_crime_count is not None else 0,
                     boarding_house_count=obs.boarding_house_count,
                     criteria_values=numeric_criteria,
                 )
@@ -233,6 +236,7 @@ def run_topsis_cycle(
         criteria_codes=criteria_codes,
     )
 
+    # Rekam snapshot bobot AHP pada siklus agar perubahan bobot di masa depan tidak mengubah riwayat siklus ini.
     weights_map = {c["code"]: float(c["weight"]) for c in criteria_defs}
     cycle = EvaluationCycle(
         cycle_name=payload.cycle_name.strip(),
@@ -284,6 +288,7 @@ def run_topsis_cycle(
             )
         )
 
+    # Simpan segmen tidak layak beserta alasannya agar tetap tercatat transparan pada hasil siklus.
     for seg, reason in ineligible_records:
         db.add(
             CycleRankingResult(

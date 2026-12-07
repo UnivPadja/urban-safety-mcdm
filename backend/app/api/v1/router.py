@@ -14,6 +14,7 @@ from app.api.v1.endpoints import (
     worklists,
 )
 
+# Gabungkan seluruh modul endpoint: autentikasi, master data, MCDM, peta, daftar kerja, dan riwayat.
 api_router = APIRouter()
 api_router.include_router(auth.router)
 api_router.include_router(users.router)

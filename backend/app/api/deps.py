@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.models import User, UserRole
 
+# auto_error=False agar endpoint baca publik bisa membedakan akses anonim vs Bearer token.
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -24,6 +25,7 @@ def _resolve_user_from_token(token: str, db: Session) -> User | None:
             return user
         return None
 
+    # Jalur standar: dekode JWT asli lalu pastikan akun masih aktif di database.
     try:
         payload = decode_access_token(token)
         user_id = int(payload["sub"])

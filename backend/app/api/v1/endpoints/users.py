@@ -33,6 +33,7 @@ def create_user(
     username = payload.username.strip()
     email = payload.email.strip().lower()
 
+    # Cek keunikan username dan email terlebih dahulu agar menghasilkan 409 Conflict yang jelas.
     existing_username = db.scalar(select(User).where(User.username == username))
     if existing_username is not None:
         raise HTTPException(
@@ -75,6 +76,7 @@ def update_user(
             detail=f"Pengguna dengan ID {user_id} tidak ditemukan.",
         )
 
+    # Hanya perbarui field yang dikirim pada payload PATCH (partial update).
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
     if payload.role is not None:

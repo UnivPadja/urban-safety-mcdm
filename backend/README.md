@@ -9,7 +9,7 @@ Backend REST API berbasis **FastAPI (Python 3.11+)** untuk sistem pendukung kepu
 - **AHP Dinamis (`1–15` kriteria):** Mendukung matriks perbandingan berpasangan `N×N` dengan tabel Random Index Saaty penuh (`n = 1..15`), arah kriteria `max` (benefit) / `min` (cost), uji konsistensi `CR <= 0.10`, dan kompatibilitas penuh dengan 3 kriteria bawaan (`saaty_comparisons`).
 - **TOPSIS Dinamis & Live Ranking Supabase:** Menghitung normalisasi, matriks terbobot, solusi ideal positif/negatif (`D+`, `D-`), skor preferensi, serta *tie-breaker* deterministik untuk jumlah kriteria dinamis baik pada siklus tersimpan maupun kalkulasi *live* peta langsung dari Supabase.
 - **Pin Point Map:** Mendukung geometri GeoJSON `Point`, `LineString`, dan `Polygon`, perhitungan koordinat `pin_point` otomatis berbasis *arc-length midpoint* / centroid, dukungan override pin kustom per segmen, serta mode `geometry_mode=pin` pada endpoint peta prioritas.
-- **Autentikasi JWT + RBAC Fleksibel:** Endpoint baca (`GET`) bersifat publik / opsional token (`get_optional_user`) untuk mempermudah akses peta dan dashboard, sedangkan seluruh endpoint tulis (`POST`, `PUT`, `PATCH`, `DELETE`) dilindungi JWT + RBAC (`ADMIN`, `OPERATOR`, `PENILAI`, `PENANGGUNG_JAWAB_PJU`).
+- **Autentikasi JWT + RBAC Fleksibel:** Endpoint baca (`GET`) bersifat publik / opsional token (`get_optional_user`) untuk mempermudah akses peta dan dashboard, sedangkan seluruh endpoint tulis (`POST`, `PUT`, `PATCH`, `DELETE`) dilindungi JWT + RBAC (`ADMIN`, `PENILAI`, `PENANGGUNG_JAWAB_PJU`).
 - **Supabase PostgreSQL Only:** Seluruh data operasional dan koordinat OSM asli jalan/gang Jatinangor disimpan di Supabase PostgreSQL (tanpa SQLite lokal).
 
 ---
@@ -58,7 +58,7 @@ backend/
    ```
 
    > **Tips karakter spesial password:** Jika password mengandung karakter seperti `@`, `#`, `:`, atau `/`, lakukan URL-encoding (mis. `@` menjadi `%40`).
-
+   >
 2. **Aktifkan virtual environment & pasang dependensi:**
 
    ```powershell
@@ -66,7 +66,6 @@ backend/
    .\.venv\Scripts\Activate.ps1
    pip install -r requirements.txt
    ```
-
 3. **Inisialisasi skema 10 tabel, seed data awal, dan verifikasi koneksi Supabase:**
 
    ```powershell
@@ -82,7 +81,7 @@ backend/
    [DB Setup] Seeder idempotent selesai dijalankan.
 
    [DB Setup] Ringkasan jumlah baris per tabel:
-     - users                    : 4
+     - users                    : 3
      - alley_segments           : 12
      - segment_observations     : 12
      - segment_criterion_values : 0
@@ -93,7 +92,6 @@ backend/
      - cycle_ranking_results    : 12
      - worklist_decisions       : 0
    ```
-
 4. **Jalankan server FastAPI:**
 
    ```powershell
@@ -104,18 +102,18 @@ backend/
 
 ## Daftar 10 Tabel Database (Supabase PostgreSQL)
 
-| Tabel | Fungsi |
-| :--- | :--- |
-| `users` | Akun pengguna RBAC (`ADMIN`, `OPERATOR`, `PENILAI`, `PENANGGUNG_JAWAB_PJU`) |
-| `alley_segments` | Master 12+ segmen gang Jatinangor, geometri GeoJSON OSM (`Point`/`LineString`/`Polygon`), & custom `pin_point` |
-| `segment_observations` | Data kondisi lapangan terkini tiap segmen (lampu terpasang, lampu mati, curanmor, indekos, tanggal inspeksi) |
-| `segment_criterion_values` | Nilai indikator kriteria dinamis tambahan per observasi segmen |
-| `csv_import_batches` | Audit & staging pratinjau validasi impor CSV sebelum konfirmasi |
-| `ahp_weight_versions` | Riwayat matriks perbandingan berpasangan `N×N`, `lambda_max`, `CI`, `RI`, `CR <= 0.10`, & status aktif |
-| `ahp_version_criteria` | Definisi setiap kriteria (`code`, `label`, `direction`, `weight`, `display_order`) per versi AHP |
-| `evaluation_cycles` | Riwayat eksekusi siklus TOPSIS beserta snapshot bobot & daftar kriteria |
-| `cycle_ranking_results` | Hasil normalisasi (`normalized_values` + `norm_c1..c3`), matriks terbobot, `D+`, `D-`, skor preferensi, peringkat, & alasan ineligibel |
-| `worklist_decisions` | Keputusan daftar kerja final, kuota kapasitas `K`, flag override, & audit alasan perubahan |
+| Tabel                        | Fungsi                                                                                                                                         |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`                    | Akun pengguna RBAC (`ADMIN`, `PENILAI`, `PENANGGUNG_JAWAB_PJU`)                                                                        |
+| `alley_segments`           | Master 12+ segmen gang Jatinangor, geometri GeoJSON OSM (`Point`/`LineString`/`Polygon`), & custom `pin_point`                         |
+| `segment_observations`     | Data kondisi lapangan terkini tiap segmen (lampu terpasang, lampu mati, curanmor, indekos, tanggal inspeksi)                                   |
+| `segment_criterion_values` | Nilai indikator kriteria dinamis tambahan per observasi segmen                                                                                 |
+| `csv_import_batches`       | Audit & staging pratinjau validasi impor CSV sebelum konfirmasi                                                                                |
+| `ahp_weight_versions`      | Riwayat matriks perbandingan berpasangan `N×N`, `lambda_max`, `CI`, `RI`, `CR <= 0.10`, & status aktif                              |
+| `ahp_version_criteria`     | Definisi setiap kriteria (`code`, `label`, `direction`, `weight`, `display_order`) per versi AHP                                     |
+| `evaluation_cycles`        | Riwayat eksekusi siklus TOPSIS beserta snapshot bobot & daftar kriteria                                                                        |
+| `cycle_ranking_results`    | Hasil normalisasi (`normalized_values` + `norm_c1..c3`), matriks terbobot, `D+`, `D-`, skor preferensi, peringkat, & alasan ineligibel |
+| `worklist_decisions`       | Keputusan daftar kerja final, kuota kapasitas `K`, flag override, & audit alasan perubahan                                                   |
 
 ---
 
@@ -139,28 +137,27 @@ cd backend
 
 Login (`POST /api/v1/auth/login`) mendukung **Email** maupun **Username**:
 
-| Username | Email | Password | Role RBAC |
-| :--- | :--- | :--- | :--- |
-| `admin` | `admin@jatinangor-dss.id` | `admin123` | `ADMIN` |
-| `operator` | `operator@jatinangor-dss.id` | `operator123` | `OPERATOR` |
-| `penilai` | `penilai@jatinangor-dss.id` | `penilai123` | `PENILAI` |
-| `pju_lead` | `pju.lead@jatinangor-dss.id` | `pju123` | `PENANGGUNG_JAWAB_PJU` |
+| Username     | Email                          | Password        | Role RBAC                |
+| :----------- | :----------------------------- | :-------------- | :----------------------- |
+| `admin`    | `admin@jatinangor-dss.id`    | `admin123`    | `ADMIN`                |
+| `penilai`  | `penilai@jatinangor-dss.id`  | `penilai123`  | `PENILAI`              |
+| `pju_lead` | `pju.lead@jatinangor-dss.id` | `pju123`      | `PENANGGUNG_JAWAB_PJU` |
 
 ---
 
 ## Ringkasan Modul Endpoint (`/api/v1`)
 
-| Modul | Endpoint Utama | Akses |
-| :--- | :--- | :--- |
-| **Auth** | `POST /auth/login`, `GET /auth/me` | Publik (login) / JWT (me) |
-| **Users** | `GET /users`, `POST /users`, `PATCH /users/{user_id}` | `ADMIN` |
-| **Alley Segments** | `GET /segments`, `GET /segments/{segment_id}`, `POST /segments`, `PUT /segments/{segment_id}` | Baca: Opsional JWT · Tulis: `OPERATOR`/`ADMIN` |
-| **Observations & CSV** | `GET /observations/validation-summary`, `GET /observations/csv-template`, `POST /observations/form`, `POST /observations/upload-csv`, `GET /observations/batches/{batch_id}`, `POST /observations/batches/{batch_id}/confirm`, `DELETE /observations/batches/{batch_id}` | Baca: Opsional JWT · Tulis/Batch: `OPERATOR`/`ADMIN` |
-| **AHP Weighting (Dinamis)** | `GET /ahp/criteria`, `GET /ahp/versions`, `POST /ahp/calculate-preview`, `POST /ahp/versions`, `PATCH /ahp/versions/{version_id}/activate` | Baca: Opsional JWT · Tulis: `PENILAI`/`ADMIN` |
-| **TOPSIS Ranking** | `GET /topsis/cycles/latest`, `GET /topsis/cycles/{cycle_id}`, `POST /topsis/cycles` | Baca: Opsional JWT · Tulis: `PENANGGUNG_JAWAB_PJU`/`ADMIN` |
-| **Priority Map & Pin Points** | `GET /map/priority-layer` (`geometry_mode=segment\|pin`, live/historis), `GET /map/segments/{segment_id}/detail` | Opsional JWT |
-| **Worklists & Audit** | `POST /worklists/cycles/{cycle_id}/propose`, `POST /worklists/cycles/{cycle_id}/finalize`, `GET /worklists/cycles/{cycle_id}` | `PENANGGUNG_JAWAB_PJU`/`ADMIN` (GET: JWT) |
-| **History & Export** | `GET /history/cycles`, `GET /history/cycles/{cycle_id}`, `GET /history/cycles/{cycle_id}/export-csv` | Opsional JWT |
+| Modul                               | Endpoint Utama                                                                                                                                                                                                                                                                         | Akses                                                           |
+| :---------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| **Auth**                      | `POST /auth/login`, `GET /auth/me`                                                                                                                                                                                                                                                 | Publik (login) / JWT (me)                                       |
+| **Users**                     | `GET /users`, `POST /users`, `PATCH /users/{user_id}`                                                                                                                                                                                                                            | `ADMIN`                                                       |
+| **Alley Segments**            | `GET /segments`, `GET /segments/{segment_id}`, `POST /segments`, `PUT /segments/{segment_id}`                                                                                                                                                                                  | Baca: Opsional JWT · Tulis: `PENANGGUNG_JAWAB_PJU`/`ADMIN` |
+| **Observations & CSV**        | `GET /observations/validation-summary`, `GET /observations/csv-template`, `POST /observations/form`, `POST /observations/upload-csv`, `GET /observations/batches/{batch_id}`, `POST /observations/batches/{batch_id}/confirm`, `DELETE /observations/batches/{batch_id}` | Baca: Opsional JWT · Tulis/Batch: `PENANGGUNG_JAWAB_PJU`/`ADMIN` |
+| **AHP Weighting (Dinamis)**   | `GET /ahp/criteria`, `GET /ahp/versions`, `POST /ahp/calculate-preview`, `POST /ahp/versions`, `PATCH /ahp/versions/{version_id}/activate`                                                                                                                                   | Baca: Opsional JWT · Tulis: `PENILAI`/`ADMIN`              |
+| **TOPSIS Ranking**            | `GET /topsis/cycles/latest`, `GET /topsis/cycles/{cycle_id}`, `POST /topsis/cycles`                                                                                                                                                                                              | Baca: Opsional JWT · Tulis: `PENANGGUNG_JAWAB_PJU`/`ADMIN` |
+| **Priority Map & Pin Points** | `GET /map/priority-layer` (`geometry_mode=segment\|pin`, live/historis), `GET /map/segments/{segment_id}/detail`                                                                                                                                                                  | Opsional JWT                                                    |
+| **Worklists & Audit**         | `POST /worklists/cycles/{cycle_id}/propose`, `POST /worklists/cycles/{cycle_id}/finalize`, `GET /worklists/cycles/{cycle_id}`                                                                                                                                                    | `PENANGGUNG_JAWAB_PJU`/`ADMIN` (GET: JWT)                   |
+| **History & Export**          | `GET /history/cycles`, `GET /history/cycles/{cycle_id}`, `GET /history/cycles/{cycle_id}/export-csv`                                                                                                                                                                             | Opsional JWT                                                    |
 
 ---
 

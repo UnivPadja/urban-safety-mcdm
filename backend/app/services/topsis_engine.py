@@ -22,6 +22,7 @@ class TOPSISInputItem:
     boarding_house_count: int = 0
     criteria_values: dict[str, float] | None = None
 
+    # Ambil nilai dari peta kriteria dinamis dulu, lalu fallback ke 3 atribut inti segmen.
     def get_criterion_value(self, code: str) -> float:
         if self.criteria_values is not None and code in self.criteria_values:
             return float(self.criteria_values[code])
@@ -100,11 +101,10 @@ def evaluate_segment_eligibility(
             False,
             f"Data observasi kedaluwarsa ({age_days} hari > batas {expiry_days} hari).",
         )
-    if observation.dawn_crime_count is None:
-        return False, "Data rekap curanmor dini hari belum lengkap (null)."
     if observation.broken_lights <= 0:
         return False, "Tidak ada lampu PJU mati (0 kerusakan)"
 
+    # Pastikan semua kriteria dinamis tambahan yang sedang aktif pada versi AHP terisi lengkap.
     if required_criteria_codes:
         obs_map = build_observation_criteria_map(observation)
         missing_codes = [
@@ -132,6 +132,7 @@ def get_priority_category(
     return "Rendah"
 
 
+# Isi kolom legacy (norm_c1..c3 / weighted_c1..c3) agar respons tetap kompatibel dengan klien lama.
 def _legacy_slot(
     values_by_code: dict[str, float],
     row_array: np.ndarray,
@@ -185,11 +186,13 @@ def calculate_topsis(
             )
         directions = ["min" if d == "min" else "max" for d in criteria_directions]
 
+    # Bentuk matriks keputusan X berukuran m segmen x k kriteria.
     X = np.array(
         [[item.get_criterion_value(code) for code in codes] for item in items],
         dtype=np.float64,
     )
 
+    # Normalisasi vektor Euclidean per kolom: r_ij = x_ij / sqrt(sum(x^2)); kolom nol tetap 0.
     col_norms = np.sqrt(np.sum(X**2, axis=0))
     R = np.zeros_like(X, dtype=np.float64)
     for j in range(k):
@@ -198,8 +201,10 @@ def calculate_topsis(
         else:
             R[:, j] = 0.0
 
+    # Matriks ternormalisasi terbobot: v_ij = w_j * r_ij.
     V = R * w
 
+    # Kasus khusus hanya 1 segmen layak: tidak ada pembanding lain sehingga langsung peringkat 1 (skor 1.0).
     if m == 1:
         item = items[0]
         norm_map = {code: float(R[0, j]) for j, code in enumerate(codes)}
@@ -229,6 +234,7 @@ def calculate_topsis(
             )
         ]
 
+    # Tentukan solusi ideal positif (A+) dan negatif (A-) sesuai arah kriteria (benefit=max, cost=min).
     a_plus = np.zeros(k, dtype=np.float64)
     a_minus = np.zeros(k, dtype=np.float64)
     for j in range(k):
@@ -239,12 +245,14 @@ def calculate_topsis(
             a_plus[j] = float(np.min(V[:, j]))
             a_minus[j] = float(np.max(V[:, j]))
 
+    # Hitung jarak Euclidean tiap segmen ke A+ dan A-, lalu skor preferensi V_i = D- / (D+ + D-).
     d_plus = np.sqrt(np.sum((V - a_plus) ** 2, axis=1))
     d_minus = np.sqrt(np.sum((V - a_minus) ** 2, axis=1))
 
     denom = d_plus + d_minus
     scores = np.where(denom > 0.0, d_minus / denom, 0.0)
 
+    # Deteksi nilai skor seri pada ketelitian 6 desimal untuk menandai flag is_tie_broken.
     rounded_counts = Counter(round(float(score), 6) for score in scores)
 
     preliminary = []

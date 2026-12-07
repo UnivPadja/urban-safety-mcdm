@@ -15,9 +15,11 @@ from app.models.models import (
 )
 from app.services.ahp_engine import MAX_CRITERIA, MIN_CRITERIA
 
+# Kode kriteria hanya boleh huruf kecil, angka, dan underscore agar aman dijadikan nama kolom CSV.
 _CRITERION_CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,49}$")
 
 
+# Validasi urutan GeoJSON standar [longitude, latitude] dalam batas koordinat bumi (WGS84).
 def _validate_position(pos: Any) -> None:
     if not isinstance(pos, (list, tuple)) or len(pos) < 2:
         raise ValueError(
@@ -62,6 +64,7 @@ class GeoJSONGeometry(BaseModel):
     type: Literal["Point", "LineString", "Polygon"]
     coordinates: list[Any]
 
+    # Validasi struktur koordinat berdasarkan tipe geometri GeoJSON (Point, LineString, atau ring tertutup Polygon).
     @model_validator(mode="after")
     def validate_coordinates(self) -> "GeoJSONGeometry":
         if self.type == "Point":
@@ -130,11 +133,11 @@ class UserCreateRequest(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "username": "operator_ciseke",
-                "email": "operator.ciseke@jatinangor-dss.id",
-                "full_name": "Operator Lapangan Ciseke",
+                "username": "pju_ciseke",
+                "email": "pju.ciseke@jatinangor-dss.id",
+                "full_name": "Penanggung Jawab PJU Ciseke",
                 "password": "password123",
-                "role": "OPERATOR",
+                "role": "PENANGGUNG_JAWAB_PJU",
                 "is_active": True,
             }
         }
@@ -304,6 +307,7 @@ class ObservationFormRequest(BaseModel):
             cleaned[code] = float(v) if v is not None else None
         return cleaned
 
+    # Cek aturan bisnis observasi: segmen harus teridentifikasi dan lampu mati <= lampu terpasang.
     @model_validator(mode="after")
     def validate_business_rules(self) -> "ObservationFormRequest":
         if self.segment_id is None and not self.segment_code:
@@ -451,6 +455,7 @@ class AHPSaatyComparisons(BaseModel):
         ..., gt=0, description="Curanmor dini hari (C2) dibanding Kepadatan indekos (C3)"
     )
 
+    # Bangun matriks resiprokal 3x3 dari 3 input perbandingan berpasangan (a_ji = 1 / a_ij).
     def to_matrix(self) -> list[list[float]]:
         return [
             [1.0, float(self.c1_vs_c2), float(self.c1_vs_c3)],
@@ -507,6 +512,7 @@ class AHPCalculateRequest(BaseModel):
                 raise ValueError("pairwise_matrix wajib berbentuk matriks persegi NxN.")
         return matrix
 
+    # Dukung dua cara input AHP: matriks NxN penuh atau 3 perbandingan Saaty khusus kriteria bawaan.
     @model_validator(mode="after")
     def resolve_matrix(self) -> "AHPCalculateRequest":
         if self.pairwise_matrix is None and self.saaty_comparisons is None:
@@ -751,6 +757,7 @@ class WorklistFinalizeRequest(BaseModel):
             )
         return ids
 
+    # Pastikan jumlah segmen yang dipilih tidak melebihi kuota kapasitas perbaikan K.
     @model_validator(mode="after")
     def validate_quota_limit(self) -> "WorklistFinalizeRequest":
         if len(self.final_selected_segment_ids) > self.capacity_quota:

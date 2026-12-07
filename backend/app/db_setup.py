@@ -26,6 +26,7 @@ from app.models.models import (
 from app.seed import seed_database
 
 
+# Sembunyikan password saat mencetak DATABASE_URL ke log terminal.
 def _masked_url(raw_url: str) -> str:
     try:
         return make_url(raw_url).render_as_string(hide_password=True)
@@ -40,6 +41,7 @@ def setup_and_verify(skip_seed: bool = False) -> int:
     print(f"[DB Setup] Target dialect : {dialect}")
     print(f"[DB Setup] Target URL     : {masked}")
 
+    # Tes koneksi dasar ke PostgreSQL sebelum membuat tabel atau menjalankan seeder.
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
@@ -58,6 +60,7 @@ def setup_and_verify(skip_seed: bool = False) -> int:
         seed_database()
         print("[DB Setup] Seeder idempotent selesai dijalankan.")
 
+    # Hitung baris di 10 tabel inti untuk memastikan skema dan seed sudah terisi.
     tables = [
         ("users", User),
         ("alley_segments", AlleySegment),

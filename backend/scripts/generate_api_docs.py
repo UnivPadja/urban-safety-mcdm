@@ -433,7 +433,7 @@ def synthesize_example(
         if fmt == "date-time":
             return "2026-11-27T08:00:00Z"
         if fmt == "email":
-            return "operator@jatinangor-dss.id"
+            return "pju.lead@jatinangor-dss.id"
         return "value"
     return None
 
@@ -894,7 +894,7 @@ def build_html() -> str:
     <ul>
       <li>Header: <code>Authorization: Bearer &lt;JWT&gt;</code> (juga mendukung <code>mock-jwt-token-&lt;username&gt;-&lt;ts&gt;</code> untuk dev/seeder).</li>
       <li>Endpoint baca utama (<code>GET</code> peta, segmen, AHP, TOPSIS, histori) bersifat <strong>Optional JWT (Public Read)</strong> agar peta &amp; dashboard langsung dapat dimuat.</li>
-      <li>Endpoint tulis (<code>POST/PUT/PATCH/DELETE</code>) wajib JWT sesuai peran: <code>ADMIN</code>, <code>OPERATOR</code>, <code>PENILAI</code>, <code>PENANGGUNG_JAWAB_PJU</code>.</li>
+      <li>Endpoint tulis (<code>POST/PUT/PATCH/DELETE</code>) wajib JWT sesuai peran: <code>ADMIN</code>, <code>PENILAI</code>, <code>PENANGGUNG_JAWAB_PJU</code>.</li>
     </ul>
   </div>
   <div class="info-box">

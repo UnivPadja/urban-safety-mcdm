@@ -36,9 +36,9 @@ def _enum_values(enum_cls: type[enum.Enum]) -> list[str]:
     return [member.value for member in enum_cls]
 
 
+# Enum peran RBAC, 5 koridor utama Jatinangor, sumber data, dan status siklus.
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
-    OPERATOR = "OPERATOR"
     PENILAI = "PENILAI"
     PENANGGUNG_JAWAB_PJU = "PENANGGUNG_JAWAB_PJU"
 
@@ -109,6 +109,7 @@ class AlleySegment(Base):
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
 
+    # Relasi 1-ke-1 ke observasi lapangan terbaru milik segmen ini.
     observation: Mapped["SegmentObservation | None"] = relationship(
         "SegmentObservation",
         back_populates="segment",
@@ -121,6 +122,7 @@ class SegmentObservation(Base):
     """3. Data kondisi lampu PJU & indikator lapangan terbaru per segmen."""
 
     __tablename__ = "segment_observations"
+    # Aturan integritas di level database: jumlah lampu mati tidak boleh melebihi lampu terpasang.
     __table_args__ = (
         CheckConstraint("total_lights >= 0", name="ck_obs_total_lights_nonneg"),
         CheckConstraint("broken_lights >= 0", name="ck_obs_broken_lights_nonneg"),
@@ -170,6 +172,7 @@ class SegmentCriterionValue(Base):
     """4. Nilai indikator kriteria dinamis tambahan per observasi segmen."""
 
     __tablename__ = "segment_criterion_values"
+    # Cegah duplikasi kode kriteria pada satu observasi segmen yang sama.
     __table_args__ = (
         UniqueConstraint(
             "observation_id", "criterion_code", name="uq_obs_criterion_code"
@@ -227,6 +230,7 @@ class AHPWeightVersion(Base):
         Integer, ForeignKey("users.id"), nullable=False
     )
     pairwise_matrix: Mapped[list[list[float]]] = mapped_column(JSONType, nullable=False)
+    # Kolom bobot 3 kriteria inti dipertahankan untuk kompatibilitas mundur bersama tabel ahp_version_criteria.
     w_light_damage: Mapped[float] = mapped_column(Float, nullable=False)
     w_dawn_crime: Mapped[float] = mapped_column(Float, nullable=False)
     w_boarding_density: Mapped[float] = mapped_column(Float, nullable=False)
@@ -253,6 +257,7 @@ class AHPVersionCriterion(Base):
     """7. Definisi dan bobot setiap kriteria dalam suatu versi AHP."""
 
     __tablename__ = "ahp_version_criteria"
+    # Cegah duplikasi kode kriteria di dalam satu versi bobot AHP.
     __table_args__ = (
         UniqueConstraint(
             "ahp_version_id", "code", name="uq_ahp_version_criterion_code"
@@ -335,6 +340,7 @@ class CycleRankingResult(Base):
     )
     is_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False)
     ineligible_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Menyimpan snapshot data observasi saat siklus dijalankan agar hasil historis tidak berubah bila data baru masuk.
     snapshot_data: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False)
     norm_c1: Mapped[float | None] = mapped_column(Float, nullable=True)
     norm_c2: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -364,6 +370,7 @@ class WorklistDecision(Base):
     """10. Daftar kerja perbaikan final dan audit override."""
 
     __tablename__ = "worklist_decisions"
+    # Kuota kapasitas perbaikan K wajib lebih dari nol.
     __table_args__ = (
         CheckConstraint("capacity_quota > 0", name="ck_worklist_quota_pos"),
     )
@@ -379,6 +386,7 @@ class WorklistDecision(Base):
         Integer, ForeignKey("users.id"), nullable=False
     )
     capacity_quota: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Membandingkan usulan sistem vs pilihan final untuk mencatat audit override.
     system_proposed_segment_ids: Mapped[list[int]] = mapped_column(
         JSONType, nullable=False
     )
